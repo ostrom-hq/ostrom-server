@@ -44,6 +44,24 @@ private fun tenantTableSql(table: String): String = """
     GRANT SELECT, INSERT, UPDATE, DELETE ON $table TO $TENANT_ROLE;
 """.trimIndent()
 
+/**
+ * Version 32 (`runners.cloud.labels.v1`, TeamCode's `cloud_session_labels`): a session's labels, one row per key,
+ * written with the session and gone with it. The `label` filter of the list reads `(org_id, label_key, label_value)`,
+ * TeamCode's `cloud_label_lookup` led by the tenant column; an answer reads a page's labels by the primary key.
+ */
+private val SESSION_LABELS_SQL: String =
+    """
+    CREATE TABLE runners_session_labels (
+        session_id UUID NOT NULL REFERENCES runners_sessions (id) ON DELETE CASCADE,
+        org_id UUID NOT NULL,
+        label_key VARCHAR(63) NOT NULL,
+        label_value VARCHAR(256) NOT NULL,
+        PRIMARY KEY (session_id, label_key)
+    );
+    CREATE INDEX runners_session_labels_lookup ON runners_session_labels (org_id, label_key, label_value);
+    ${tenantTableSql("runners_session_labels")}
+    """.trimIndent()
+
 /** What the reconciler and the runner channel do across organizations: functions owned by `ostrom_router`. */
 private val ROUTER_FUNCTIONS = listOf(
     "runners_session_org(UUID)",
@@ -985,4 +1003,5 @@ val RunnersMigrations: List<SchemaMigration> = listOf(
                 WHERE host_device_id IS NOT NULL;
         """.trimIndent(),
     ),
+    SchemaMigration(version = 32, name = "session_labels", sql = SESSION_LABELS_SQL),
 )

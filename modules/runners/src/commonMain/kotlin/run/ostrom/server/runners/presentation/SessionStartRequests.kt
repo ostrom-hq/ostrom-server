@@ -54,6 +54,7 @@ internal suspend fun ApplicationCall.startRequested(
         message = draft.prompt,
         deviceId = draft.deviceId,
         folderId = draft.folderId,
+        labels = draft.labels,
     )
     when (val outcome = start(principal, asked, key)) {
         is SessionStartOutcome.Started -> {

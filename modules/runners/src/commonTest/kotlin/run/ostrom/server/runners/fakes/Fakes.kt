@@ -176,11 +176,19 @@ class InMemoryCloudSessionsRepository : CloudSessionsRepository {
         check(launch == null || sessions.values.none { it.orgId == session.orgId && it.launchId == launch }) {
             "duplicate key value violates unique constraint \"runners_sessions_launch\""
         }
-        sessions[session.id] = session
+        // The labels go to their own table, as the database's: the session's reads leave them out.
+        sessions[session.id] = session.copy(labels = emptyMap())
+        if (session.labels.isNotEmpty()) labelled[session.id] = session.labels
         next[session.id] = session.createdAt
         journal?.let(this.journal::add)
         return true
     }
+
+    /** The labels of each session created with some, as `runners_session_labels` holds them. */
+    val labelled = mutableMapOf<Uuid, Map<String, String>>()
+
+    override suspend fun labels(orgId: Uuid, ids: Collection<Uuid>): Map<Uuid, Map<String, String>> =
+        ids.filter { sessions[it]?.orgId == orgId }.mapNotNull { id -> labelled[id]?.let { id to it } }.toMap()
 
     /** The idempotency records, by organization, member and key. */
     val createKeys = mutableMapOf<Triple<Uuid, String, String>, Pair<CreateKey, Uuid>>()
@@ -216,10 +224,12 @@ class InMemoryCloudSessionsRepository : CloudSessionsRepository {
         limit: Int,
         kinds: Set<SessionKind>,
         states: Set<SessionState>,
+        labels: Map<String, String>,
     ): List<CloudSession> {
         val all = sessions.values
             .filter { it.orgId == orgId && it.ownerId == ownerId && it.kind in kinds }
             .filter { states.isEmpty() || it.state in states }
+            .filter { session -> labels.all { (key, value) -> labelled[session.id]?.get(key) == value } }
             .sortedWith(compareByDescending<CloudSession> { it.createdAt }.thenByDescending { it.id.toString() })
         // None after a session it does not hold, as the database.
         val start = before?.let { cursor -> all.indexOfFirst { it.id == cursor } + 1 } ?: 0

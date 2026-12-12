@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.kernel.launches
 
+import run.ostrom.core.api.models.CloudSessionLabels
 import run.ostrom.server.kernel.errors.ErrorKind
 import run.ostrom.server.kernel.errors.OstromException
 
 /**
- * The rules of a launch's labels, TeamCode's (docs/agent-sessions.md, "Labels and the run identifier", with the model
- * of cloud session labels): at most [MAX] non-secret pairs, a lowercase key of 1 to 63 characters (`[a-z0-9]`, then
- * `[a-z0-9._/-]`), a value of up to 256 characters without control characters. The CLI parses `--label` with
- * [parse], the server checks with [check]: the same rules on both sides.
+ * The rules of labels, TeamCode's `LabelRules` (domain/team/Labels.kt), shared as there by launches
+ * (docs/agent-sessions.md, "Labels and the run identifier") and cloud sessions (docs/cloud-sessions.md,
+ * `runners.cloud.labels.v1`): at most [MAX] non-secret pairs, a lowercase key of 1 to 63 characters (`[a-z0-9]`, then
+ * `[a-z0-9._/-]`, ending with `[a-z0-9]`), a value of up to 256 characters without control characters. The CLI parses
+ * `--label` with ostrom-core's [CloudSessionLabels], the server checks with [check]: the same rules on both sides.
  */
 object LaunchLabelRules {
     /** The most labels a launch carries. */
-    const val MAX: Int = 16
+    const val MAX: Int = CloudSessionLabels.MAX
 
     /** The longest value. */
-    const val MAX_VALUE: Int = 256
+    const val MAX_VALUE: Int = CloudSessionLabels.MAX_VALUE
 
-    private val KEY = Regex("[a-z0-9][a-z0-9._/-]{0,62}")
+    private val KEY = CloudSessionLabels.KEY
 
     /**
      * Checks a label set.
@@ -34,8 +36,8 @@ object LaunchLabelRules {
             labels.size > MAX -> "labels: at most $MAX."
             labels.keys.any { !KEY.matches(it) } ->
                 "label key: 1 to 63 characters, lowercase letters or digits, " +
-                    "then letters, digits, '.', '_', '/' or '-'."
-            labels.values.any { it.length > MAX_VALUE || it.any(Char::isISOControl) } ->
+                    "then letters, digits, '.', '_', '/' or '-', ending with a letter or a digit."
+            labels.values.any { !CloudSessionLabels.isValue(it) } ->
                 "label value: up to $MAX_VALUE characters, without control characters."
             else -> null
         }
@@ -74,7 +76,7 @@ object LaunchLabelRules {
 }
 
 /**
- * A label of a launch is malformed, or there are too many (`invalid_label`).
+ * A label of a launch or a cloud session is malformed, or there are too many (`invalid_label`).
  *
  * @param reason Which, and what it must be.
  */

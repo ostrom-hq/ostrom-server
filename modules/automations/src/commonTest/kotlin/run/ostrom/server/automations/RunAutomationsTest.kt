@@ -106,6 +106,7 @@ class RunAutomationsTest {
         assertEquals(triggered.run.id, request.runId)
         assertEquals("Ticket", request.name)
         assertEquals("Fix ticket TKT-12 (high) for Ticket", request.prompt)
+        assertFalse(request.test)
     }
 
     @Test
@@ -256,6 +257,7 @@ class RunAutomationsTest {
         val tested = runs.test(aliceAuto, automation.id, payload, "k")
         assertEquals(RunSource.TEST, tested.run.source)
         assertEquals("Fix ticket TKT-1 () for Ticket", launcher.launched.single().prompt)
+        assertTrue(launcher.launched.single().test, "A test run's session is labelled as such (TeamCode's)")
         assertTrue(runs.test(aliceAuto, automation.id, payload, "k").deduplicated)
         val cron = manage.create(aliceAuto, cronDefinition()).automation
         assertFailsWith<InvalidAutomationException> { runs.test(aliceAuto, cron.id, payload, "k") }

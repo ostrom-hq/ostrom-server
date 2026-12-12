@@ -53,7 +53,7 @@ class RunnersFeaturesTest {
     /** What every cloud runtime serves: its agent tokens are bound to their cloud session. */
     private val cloud = setOf(
         "runners.v1", "runners.cloud.v1", "runners.cloud.agent.v1", "runners.cloud.idempotency.v1",
-        "runners.cloud.sessions.owner.v1", "runners.cloud.directory.v1",
+        "runners.cloud.sessions.owner.v1", "runners.cloud.directory.v1", "runners.cloud.labels.v1",
     )
 
     private fun koin(driver: RunnersConfig.DriverKind) = koinApplication {

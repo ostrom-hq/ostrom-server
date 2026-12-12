@@ -94,6 +94,7 @@ interface CloudSessionsRepository {
      * @param limit The page size.
      * @param kinds The kinds listed (`?kind=`).
      * @param states The states listed (`?status=`); every state when empty.
+     * @param labels Only the sessions carrying every one of these labels (`?label=key=value`, TeamCode's).
      *
      * @return The page.
      */
@@ -105,7 +106,18 @@ interface CloudSessionsRepository {
         limit: Int,
         kinds: Set<SessionKind> = setOf(SessionKind.CLOUD),
         states: Set<SessionState> = emptySet(),
+        labels: Map<String, String> = emptyMap(),
     ): List<CloudSession>
+
+    /**
+     * The labels of sessions of an organization (`runners.cloud.labels.v1`), read for an answer in one query.
+     *
+     * @param orgId The organization.
+     * @param ids The sessions.
+     *
+     * @return The labels of each of them that has any; another organization's sessions have none.
+     */
+    suspend fun labels(orgId: Uuid, ids: Collection<Uuid>): Map<Uuid, Map<String, String>>
 
     /**
      * Lists the sessions of a member that hold an execution (creating, running, pausing, resuming): the runners at

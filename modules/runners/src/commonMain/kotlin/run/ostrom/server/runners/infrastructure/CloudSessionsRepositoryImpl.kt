@@ -39,6 +39,7 @@ import org.jetbrains.exposed.v1.core.anyFrom
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
@@ -55,6 +56,7 @@ import org.jetbrains.exposed.v1.core.statements.insertValue
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.Query
+import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.select
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -143,9 +145,22 @@ class CloudSessionsRepositoryImpl(
         limit: Int,
         kinds: Set<SessionKind>,
         states: Set<SessionState>,
+        labels: Map<String, String>,
     ): List<CloudSession> = database.inOrg(orgId) {
-        sessionList(orgId, ownerId, before, limit, kinds, states).map(::toSession)
+        sessionList(orgId, ownerId, before, limit, kinds, states, labels).map(::toSession)
     }
+
+    // One read by the primary key's session_id, inside the organization (migration 32).
+    override suspend fun labels(orgId: Uuid, ids: Collection<Uuid>): Map<Uuid, Map<String, String>> =
+        if (ids.isEmpty()) {
+            emptyMap()
+        } else {
+            database.inOrg(orgId) {
+                val l = RunnersSessionLabels
+                sessionLabels(orgId, ids).groupBy({ it[l.sessionId] }) { it[l.key] to it[l.value] }
+                    .mapValues { (_, pairs) -> pairs.toMap() }
+            }
+        }
 
     override suspend fun executions(orgId: Uuid, ownerId: String, limit: Int): List<CloudSession> =
         database.inOrg(orgId) { sessionExecutions(orgId, ownerId, limit).map(::toSession) }
@@ -445,6 +460,15 @@ private fun JdbcTransaction.countHolding(orgId: Uuid, except: Uuid?): Long {
 private fun JdbcTransaction.insertSession(session: CloudSession) {
     write { sessionInsert(session) }
     write { sessionRouteInsert(session) }
+    if (session.labels.isNotEmpty()) {
+        val l = RunnersSessionLabels
+        l.batchInsert(session.labels.entries, shouldReturnGeneratedValues = false) { (key, value) ->
+            this[l.sessionId] = session.id
+            this[l.orgId] = session.orgId
+            this[l.key] = key
+            this[l.value] = value
+        }
+    }
 }
 
 /** The states in which a session holds an execution. */
@@ -485,8 +509,8 @@ internal fun StatementBuilder.createKeyInsert(
 }
 
 /**
- * The member's sessions of these kinds (and of these states, when any is named), newest first, before the cursor's
- * session when there is one.
+ * The member's sessions of these kinds (and of these states, when any is named, carrying these labels, when any is
+ * named), newest first, before the cursor's session when there is one.
  */
 @Suppress("LongParameterList") // The page and each filter of the list.
 internal fun sessionList(
@@ -496,9 +520,17 @@ internal fun sessionList(
     limit: Int,
     kinds: Set<SessionKind>,
     states: Set<SessionState>,
+    labels: Map<String, String> = emptyMap(),
 ): Query {
     val s = RunnersSessionsTable
+    val l = RunnersSessionLabels
     val kind = s.kind eq anyFrom(kinds.map { it.wire }.sorted(), TextColumnType())
+    // TeamCode's filter: one subquery per pair, each read from `runners_session_labels_lookup` (migration 32).
+    var labelled: Op<Boolean> = Op.TRUE
+    for ((key, value) in labels) {
+        val carrying = l.select(l.sessionId).where { (l.orgId eq orgId) and (l.key eq key) and (l.value eq value) }
+        labelled = labelled and (s.id inSubQuery carrying)
+    }
     val state: Op<Boolean> = if (states.isEmpty()) {
         Op.TRUE
     } else {
@@ -512,9 +544,16 @@ internal fun sessionList(
             s.select(s.createdAt, s.id).where { (s.id eq before) and (s.orgId eq orgId) },
         )
     }
-    return s.select(s.columns).where { (s.orgId eq orgId) and (s.ownerId eq ownerId) and kind and state and cursor }
+    return s.select(s.columns)
+        .where { (s.orgId eq orgId) and (s.ownerId eq ownerId) and kind and state and labelled and cursor }
         .orderBy(s.createdAt to SortOrder.DESC, s.id to SortOrder.DESC)
         .limit(limit)
+}
+
+/** The labels of sessions of the organization, by the primary key's session_id. */
+internal fun sessionLabels(orgId: Uuid, ids: Collection<Uuid>): Query {
+    val l = RunnersSessionLabels
+    return l.select(l.sessionId, l.key, l.value).where { (l.orgId eq orgId) and (l.sessionId inList ids) }
 }
 
 /** One status of the directory's page: the organization's (or one owner's) sessions in it, newest first. */

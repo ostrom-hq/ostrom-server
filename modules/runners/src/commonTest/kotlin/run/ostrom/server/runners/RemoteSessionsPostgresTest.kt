@@ -119,9 +119,12 @@ class RemoteSessionsPostgresTest {
     fun remoteSessionsAreCreatedOnTheCallersDeviceAndHostedWithItsOwnLogin() =
         serverTest(listOf(RunnersModule), remote) { server ->
             val http = server.client
-            val created = http.create("alice-laptop", draft.copy(prompt = "Fix the tests", permissionMode = "bypass"))
+            val labelled =
+                draft.copy(prompt = "Fix the tests", permissionMode = "bypass", labels = mapOf("task" to "7"))
+            val created = http.create("alice-laptop", labelled)
             assertEquals(HttpStatusCode.Created, created.status)
             val session = created.body<CloudSessionResponse>()
+            assertEquals(mapOf("task" to "7"), session.labels)
             assertEquals("remote", session.kind)
             assertEquals("conversation", session.mode)
             assertEquals("creating", session.status)
@@ -138,6 +141,7 @@ class RemoteSessionsPostgresTest {
 
             // Hosted from its device: a new epoch each time, the one before fenced.
             val first = http.host("alice-laptop", session.id).body<CloudHostResponse>()
+            assertEquals(mapOf("task" to "7"), first.session.labels)
             assertEquals(ORG_A.toString(), first.orgId)
             assertEquals(1, first.epoch)
             assertEquals(RemoteSessionRules.STARTING_HOST, first.session.phase)

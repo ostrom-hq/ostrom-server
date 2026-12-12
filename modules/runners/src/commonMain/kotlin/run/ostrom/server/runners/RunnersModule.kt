@@ -392,7 +392,7 @@ object RunnersModule : ServerModule {
         single<HostRemoteSessionUseCase> { HostRemoteSessionUseCaseImpl(get(), getOrNull<SignedInDevices>(), get()) }
         // Local sessions: of a launch the launches module keeps (runners.cloud.local.v1).
         single<CreateLocalSessionUseCase> { CreateLocalSessionUseCaseImpl(get(), getOrNull<LocalLaunches>(), get()) }
-        single { RemoteHostViews(getOrNull<SignedInDevices>(), getOrNull<SessionRunIds>(), get()) }
+        single { RemoteHostViews(getOrNull<SignedInDevices>(), getOrNull<SessionRunIds>(), get(), get()) }
         // A removed device ends the remote sessions it hosted (the identity module calls it).
         single<DeviceRemovalListener> { EndRemovedDeviceSessions(get(), get(), get<Logger>()) }
         single<RecordCloudSessionActivityUseCase> { RecordCloudSessionActivityUseCaseImpl(get(), get()) }
@@ -599,6 +599,8 @@ object RunnersModule : ServerModule {
             ServerFeatures.RUNNERS_CLOUD_SESSIONS_OWNER,
             // The organization's directory (`?scope=org`), for any member and a session's own agent token.
             ServerFeatures.RUNNERS_CLOUD_DIRECTORY,
+            // Labels on cloud sessions: given at creation, returned with them, filtered by `label`.
+            ServerFeatures.RUNNERS_CLOUD_LABELS,
             // Messages between sessions, once the automations module keeps the senders' waits.
             ServerFeatures.RUNNERS_CLOUD_AGENT_MESSAGES.takeIf { koin.agentMessages() },
             // Sessions started by a session: remote sessions, once the owner's waits, the devices' daemons and the

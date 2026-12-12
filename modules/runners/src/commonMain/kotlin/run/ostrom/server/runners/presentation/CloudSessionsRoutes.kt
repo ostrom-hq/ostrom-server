@@ -5,6 +5,7 @@ import run.ostrom.core.api.models.CloudSessionScopes
 import run.ostrom.server.kernel.auth.authenticated
 import run.ostrom.server.kernel.auth.requirePrincipal
 import run.ostrom.server.kernel.http.bodyLimit
+import run.ostrom.server.kernel.launches.LaunchLabelRules
 import run.ostrom.server.runners.domain.CloudEnvironmentRules
 import run.ostrom.server.runners.domain.CloudSession
 import run.ostrom.server.runners.domain.SessionKind
@@ -55,8 +56,9 @@ fun Route.cloudSessionsRoutes(dependencies: CloudSessionsRoutesDependencies) = w
             val kinds = kinds(params.kind)
             val owner = atMostOnce("owner", params.owner)
             val states = states(params.status)
+            val labels = LaunchLabelRules.filter(params.label)
             val before = params.before?.let { parseId(it) }
-            val sessions = listCloudSessions(caller, before, params.limit, kinds, owner, states)
+            val sessions = listCloudSessions(caller, before, params.limit, kinds, owner, states, labels)
             val limit = params.limit ?: DEFAULT_LIMIT
             call.respond(
                 CloudSessionsResponse(
@@ -233,6 +235,7 @@ internal fun CreateCloudSessionRequest.toPayload() = CreateCloudSessionPayload(
     image = image,
     mode = mode,
     effort = effort,
+    labels = labels.orEmpty(),
 )
 
 /** Maps a session to the API. */

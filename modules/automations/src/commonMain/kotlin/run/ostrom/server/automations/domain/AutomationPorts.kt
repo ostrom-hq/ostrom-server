@@ -165,6 +165,7 @@ data class ClaimedRun(val automation: Automation, val run: AutomationRun, val sl
  * @property name The session's name.
  * @property action The agent, model, effort and runtime cap.
  * @property prompt The rendered prompt.
+ * @property test Whether the run is an administrator's test ([RunSource.TEST]), labelled as such on the session.
  */
 data class LaunchRequest(
     val orgId: Uuid,
@@ -174,6 +175,7 @@ data class LaunchRequest(
     val name: String,
     val action: AutomationAction,
     val prompt: String,
+    val test: Boolean = false,
 )
 
 /** What starting a session gave. */

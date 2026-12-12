@@ -100,6 +100,16 @@ internal object RunnersSessionsTable : Table("runners_sessions") {
     override val primaryKey = PrimaryKey(id)
 }
 
+/** A session's labels, one row per key (version 32, TeamCode's `cloud_session_labels`). */
+internal object RunnersSessionLabels : Table("runners_session_labels") {
+    val sessionId = uuid("session_id")
+    val orgId = uuid("org_id")
+    val key = varchar("label_key", 63)
+    val value = varchar("label_value", 256)
+
+    override val primaryKey = PrimaryKey(sessionId, key)
+}
+
 /** The reconciler's schedule of each session, and the hash of its runner token (versions 1 and 3). */
 internal object RunnersSessionRoutes : Table("runners_session_routes") {
     val sessionId = uuid("session_id")
