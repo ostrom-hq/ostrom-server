@@ -4,7 +4,7 @@ This page is the design note for OAuth between the MCP relay (`modules/mcp-relay
 it relays, ported from TeamCode #294 (`docs/mcp-oauth.md` there, TeamCode 1.8.4). Before it, an MCP server could only
 send a fixed credential (a bearer token or a named header, from a secret): a server that requires OAuth (a browser
 sign-in, tokens that expire within hours, refresh tokens) was unusable, and an expired token stayed a `401` until an
-administrator replaced it. The feature is listed as `mcp.oauth.v1` in `GET /api/v1/server`.
+administrator replaced it. The feature is listed as `mcp.oauth.v1` in `GET /api/v1/capabilities`.
 
 The relay is an **OAuth client** of each upstream server, following the
 [MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
