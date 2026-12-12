@@ -22,7 +22,9 @@ import kotlin.uuid.Uuid
 /**
  * The automations' [AutomationLauncher] on cloud sessions: a run starts a session owned by the automation's owner,
  * through [CreateCloudSessionUseCase], so the organization's plan (allowlist, running cap, hours) applies to
- * automations exactly as to a member, on the action's cloud profile (else the owner's only usable one). An expected
+ * automations exactly as to a member, on the action's cloud profile (else the owner's only usable one), labelled
+ * [AUTOMATION_LABEL] with the automation's id, and [TEST_LABEL] for an administrator's test run (TeamCode's
+ * `AutomationEngine` labels). An expected
  * refusal becomes a [LaunchResult.Refused] with a stable reason the run history shows; anything else propagates, and
  * the automation records `launch_failed`.
  *
@@ -44,6 +46,8 @@ internal class CloudSessionAutomationLauncher(
             prompt = request.prompt,
             profileId = request.action.profileId?.let(Uuid::parseOrNull),
             automationId = request.automationId,
+            labels = mapOf(AUTOMATION_LABEL to request.automationId.toString()) +
+                (if (request.test) mapOf(TEST_LABEL to "1") else emptyMap()),
         )
         val refusal = try {
             return LaunchResult.Started(create(Caller(request.orgId, request.owner), payload).id.toString())
@@ -78,5 +82,14 @@ internal class CloudSessionAutomationLauncher(
         } catch (_: CloudSessionStateException) {
             false
         }
+    }
+
+    /** The labels of an automation's session (TeamCode's `AutomationEngine.LABEL` and `TEST_LABEL`). */
+    companion object {
+        /** The automation that started the session, its id. */
+        const val AUTOMATION_LABEL = "automation"
+
+        /** On the session of an administrator's test run: `1`. */
+        const val TEST_LABEL = "automation-test"
     }
 }

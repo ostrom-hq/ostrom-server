@@ -111,6 +111,15 @@ class LocalSessionsPostgresTest {
     }
 
     @Test
+    fun aLocalSessionKeepsItsLabelsAsTeamCodes() = serverTest(listOf(RunnersModule), local) { server ->
+        val http = server.client
+        http.create("alice-laptop", draft.copy(labels = mapOf("Task" to "7")))
+            .assertRefused(HttpStatusCode.BadRequest, "invalid_label")
+        val id = http.create("alice-laptop", draft.copy(labels = mapOf("task" to "7"))).body<CloudSessionResponse>().id
+        assertEquals(mapOf("task" to "7"), http.read(id).labels)
+    }
+
+    @Test
     fun aLocalSessionLivesAndDiesWithItsLaunch() = serverTest(listOf(RunnersModule), local) { server ->
         val http = server.client
         // --- Only the member's own, running launch gets a session.

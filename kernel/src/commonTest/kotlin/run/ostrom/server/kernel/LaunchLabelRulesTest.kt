@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** TeamCode's label rules (docs/agent-sessions.md, "Labels and the run identifier"). */
+/** TeamCode's label rules (domain/team/Labels.kt), for launches and cloud sessions. */
 class LaunchLabelRulesTest {
     @Test
     fun sixteenWellFormedPairsPassAndASeventeenthIsRefused() {
@@ -21,12 +21,12 @@ class LaunchLabelRulesTest {
 
     @Test
     fun aKeyIsLowercaseAndAtMostSixtyThreeCharacters() {
-        listOf("", "Task", "-a", "a b", "a".repeat(64), "é").forEach { key ->
+        listOf("", "Task", "-a", "a-", "a.", "a b", "a".repeat(64), "é").forEach { key ->
             val refused = assertFailsWith<InvalidLabelException>(key) { LaunchLabelRules.check(mapOf(key to "1")) }
             assertEquals("invalid_label", refused.type)
             assertEquals(ErrorKind.INVALID_REQUEST, refused.kind)
         }
-        LaunchLabelRules.check(mapOf("a".repeat(63) to "1", "0" to "1"))
+        LaunchLabelRules.check(mapOf("a".repeat(63) to "1", "0" to "1", "ostrom.parent" to "1", "a/b-c_d" to "1"))
     }
 
     @Test

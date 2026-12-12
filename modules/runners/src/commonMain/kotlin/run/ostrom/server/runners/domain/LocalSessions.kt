@@ -5,6 +5,7 @@ import run.ostrom.server.kernel.auth.AuthenticatedPrincipal
 import run.ostrom.server.kernel.auth.PrincipalKind
 import run.ostrom.server.kernel.errors.ErrorKind
 import run.ostrom.server.kernel.errors.OstromException
+import run.ostrom.server.kernel.launches.LaunchLabelRules
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -34,8 +35,14 @@ fun interface LocalLaunches {
  * @property launchId The caller's own `ostrom <agent>` launch.
  * @property name A label; the agent's name when absent.
  * @property agent The agent's wire name: `claude` or `codex`.
+ * @property labels Its labels (`runners.cloud.labels.v1`), checked by [LaunchLabelRules].
  */
-data class LocalSessionDraft(val launchId: String, val name: String?, val agent: String)
+data class LocalSessionDraft(
+    val launchId: String,
+    val name: String?,
+    val agent: String,
+    val labels: Map<String, String> = emptyMap(),
+)
 
 /** The rules of local sessions (TeamCode's `CloudSessionService.localSession` and the run checks of `createLocal`). */
 object LocalSessionRules {
@@ -114,6 +121,7 @@ class CreateLocalSessionUseCaseImpl(
         ensureValid(name == null || (name.length <= MAX_NAME_LENGTH && name.none { it.isISOControl() })) {
             "The name must be 1 to $MAX_NAME_LENGTH characters, without control characters."
         }
+        LaunchLabelRules.check(draft.labels)
         val agent = AgentKind.fromWire(draft.agent)?.takeIf { it in RemoteSessionRules.REMOTE_AGENTS }
             ?: throw RemoteSessionRules.invalid("invalid_agent", "Use the agent claude or codex.")
         // A person's own launch: a service key or an agent token started none.
@@ -121,7 +129,7 @@ class CreateLocalSessionUseCaseImpl(
         val running = person && launches?.running(caller.orgId, principal.subjectId, draft.launchId) == true
         if (!running) throw LocalSessionRules.launchNotFound()
         val session = findOwn(caller, draft.launchId)
-            ?: return store(caller, newSession(caller, draft.launchId, name ?: agent.wire, agent), draft.launchId)
+            ?: return store(caller, newSession(caller, draft, name ?: agent.wire, agent), draft.launchId)
         return KeyedCreation(session, replayed = true)
     }
 
@@ -137,7 +145,7 @@ class CreateLocalSessionUseCaseImpl(
         KeyedCreation(first, replayed = true)
     }
 
-    private fun newSession(caller: Caller, launchId: String, name: String, agent: AgentKind): CloudSession {
+    private fun newSession(caller: Caller, draft: LocalSessionDraft, name: String, agent: AgentKind): CloudSession {
         val now = clock.now()
         return CloudSession(
             id = Uuid.random(),
@@ -160,7 +168,8 @@ class CreateLocalSessionUseCaseImpl(
             mode = SessionMode.CONVERSATION,
             kind = SessionKind.LOCAL,
             createdBy = caller.attribution,
-            launchId = launchId,
+            launchId = draft.launchId,
+            labels = draft.labels,
         )
     }
 

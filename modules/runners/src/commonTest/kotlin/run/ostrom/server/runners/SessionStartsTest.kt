@@ -197,11 +197,13 @@ class SessionStartsTest {
     fun anApprovalStartsTheSessionOnceAsTheOwner() = runTest {
         parent()
         online()
-        starts(token, ask.copy(name = "child", model = "sonnet"), "k-1")
+        starts(token, ask.copy(name = "child", model = "sonnet", labels = mapOf("task" to "1")), "k-1")
 
         val line = starts.answered(answered("approve", "name" to JsonPrimitive("renamed")))
 
         val created = repository.sessions.values.single { it.id != parentId }
+        // TeamCode's approval keeps only the label naming the asking session.
+        assertEquals(mapOf("ostrom.parent" to parentId.toString()), repository.labelled[created.id])
         assertEquals(
             "started session \"renamed\" (${created.id}) on Alice's laptop. Write to it with send_message.",
             line,
@@ -231,10 +233,16 @@ class SessionStartsTest {
 
         assertTrue(line!!.contains("; your later start requests are approved without asking. "), line)
         assertNotNull(repository.sessions.getValue(parentId).permissionBypass)
-        val started = assertIs<SessionStartOutcome.Started>(starts(token, ask, "k-2"))
+        val labelled = ask.copy(labels = mapOf("task" to "1"))
+        val started = assertIs<SessionStartOutcome.Started>(starts(token, labelled, "k-2"))
         assertFalse(started.creation.replayed)
+        // Started at once: the request's labels, and the asking session's (TeamCode's teamcode.parent).
+        assertEquals(
+            mapOf("ostrom.parent" to parentId.toString(), "task" to "1"),
+            repository.labelled[started.creation.session.id],
+        )
         assertNull(started.creation.session.permissionBypass, "A started session never inherits it")
-        val again = assertIs<SessionStartOutcome.Started>(starts(token, ask, "k-2"))
+        val again = assertIs<SessionStartOutcome.Started>(starts(token, labelled, "k-2"))
         assertTrue(again.creation.replayed)
         assertEquals(started.creation.session.id, again.creation.session.id)
     }

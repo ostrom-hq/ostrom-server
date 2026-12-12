@@ -8,6 +8,7 @@ import run.ostrom.server.runners.domain.SessionKind
 import run.ostrom.server.runners.domain.SessionState
 import run.ostrom.server.runners.fakes.DESKTOP
 import run.ostrom.server.runners.fakes.FakeSignedInDevices
+import run.ostrom.server.runners.fakes.InMemoryCloudSessionsRepository
 import run.ostrom.server.runners.fakes.LAPTOP
 import run.ostrom.server.runners.fakes.SettableClock
 import run.ostrom.server.runners.fakes.session
@@ -86,6 +87,20 @@ class RemoteHostViewsTest {
         assertEquals(listOf("wfr_1", null, null), shown.map { it.runId })
         assertEquals(listOf(listOf(started.id, own.id, hosted.id)), runs.asked)
         assertNull(RemoteHostViews(devices, null, clock).response(started).runId, "Without the workflow-runs module")
+    }
+
+    @Test
+    fun eachSessionShowsItsLabelsReadForTheAnswer() = runTest {
+        val sessions = InMemoryCloudSessionsRepository()
+        val labelled = session().copy(labels = mapOf("task" to "1"))
+        val plain = session()
+        sessions.createWithinCap(labelled, 10)
+        sessions.createWithinCap(plain, 10)
+
+        val shown = RemoteHostViews(devices, runs, clock, sessions).responses(listOf(labelled, plain))
+
+        assertEquals(listOf(mapOf("task" to "1"), null), shown.map { it.labels })
+        assertNull(views.response(labelled).labels, "Without the repository, no label is read")
     }
 
     /** The runs of the cloud sessions, and each batch asked. */

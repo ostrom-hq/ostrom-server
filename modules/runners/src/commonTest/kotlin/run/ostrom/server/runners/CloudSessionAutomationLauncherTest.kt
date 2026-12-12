@@ -52,7 +52,8 @@ class CloudSessionAutomationLauncherTest {
         ChangeCloudSessionUseCaseImpl(repository, plans, meter, clock),
     )
 
-    private fun request(agent: String = "claude", model: String? = "claude-sonnet-4-5") = LaunchRequest(
+    private fun request(agent: String = "claude", model: String? = "claude-sonnet-4-5", test: Boolean = false) =
+        LaunchRequest(
         orgId = ORG_A,
         owner = "alice",
         automationId = Uuid.random(),
@@ -60,6 +61,7 @@ class CloudSessionAutomationLauncherTest {
         name = "Nightly",
         action = AutomationAction("unused: the rendered prompt is sent", agent, model),
         prompt = "Summarize 2026-10-30",
+        test = test,
     )
 
     @Test
@@ -74,6 +76,17 @@ class CloudSessionAutomationLauncherTest {
         assertEquals("claude-sonnet-4-5", session.model)
         assertEquals(SessionState.CREATING, session.state)
         assertEquals(asked.automationId, session.automationId, "The session names its automation, as TeamCode's")
+        assertEquals(mapOf("automation" to asked.automationId.toString()), repository.labelled[session.id])
+    }
+
+    @Test
+    fun aTestRunsSessionIsLabelledAsSuchAsTeamCodes() = runTest {
+        val asked = request(test = true)
+        val started = assertIs<LaunchResult.Started>(launcher.launch(asked))
+        assertEquals(
+            mapOf("automation" to asked.automationId.toString(), "automation-test" to "1"),
+            repository.labelled[Uuid.parse(started.sessionId)],
+        )
     }
 
     @Test

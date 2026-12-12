@@ -78,6 +78,11 @@ import kotlin.uuid.Uuid
  * @property capacityWaitingSince Since when a start waits for its owner's running cap (phase
  *   [CloudSession.WAITING_CAPACITY], TeamCode's `waitingSince`): its place in the owner's queue, oldest first; null
  *   while it does not wait.
+ * @property labels Its labels (`runners.cloud.labels.v1`, TeamCode's `labels`), checked by
+ *   [run.ostrom.server.kernel.launches.LaunchLabelRules]: given at creation, written with the session, never changed.
+ *   Like [runnerId], only the creation carries them: the reads of the repository leave them out (the reconciler, the
+ *   runner channel and the heartbeats never need them), and an answer reads them with
+ *   [CloudSessionsRepository.labels].
  */
 data class CloudSession(
     val id: Uuid,
@@ -129,6 +134,7 @@ data class CloudSession(
     val launchId: String? = null,
     val automationId: Uuid? = null,
     val capacityWaitingSince: Instant? = null,
+    val labels: Map<String, String> = emptyMap(),
 ) {
     /** Its workspace's deletion while it is pending or blocked, and so looked at again until it is proven gone. */
     val cleanup: WorkspaceDeletion?

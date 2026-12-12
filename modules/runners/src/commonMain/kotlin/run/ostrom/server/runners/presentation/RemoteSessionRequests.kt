@@ -121,6 +121,7 @@ internal fun CreateCloudSessionRequest.toRemoteDraft(): RemoteSessionDraft {
         deviceId = deviceId,
         folderId = folderId,
         resumeSessionId = resumeSessionId,
+        labels = labels.orEmpty(),
     )
 }
 
@@ -139,7 +140,7 @@ private fun CreateCloudSessionRequest.toLocalDraft(): LocalSessionDraft {
         )
     }
     val launch = launchId ?: throw RemoteSessionRules.invalid("invalid_launch", "Send the launchId of your launch.")
-    return LocalSessionDraft(launchId = launch, name = name, agent = agent)
+    return LocalSessionDraft(launchId = launch, name = name, agent = agent, labels = labels.orEmpty())
 }
 
 /**

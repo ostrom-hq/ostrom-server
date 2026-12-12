@@ -16,9 +16,12 @@ import kotlinx.serialization.Serializable
  * @property status The statuses listed, repeatable (TeamCode's `state`); every status when absent.
  * @property scope `own` (the caller's sessions, as without it) or `org` (`runners.cloud.directory.v1`: the
  *   organization's directory), at most once.
+ * @property label Only the sessions carrying these labels, each `key=value`, repeatable (`runners.cloud.labels.v1`,
+ *   TeamCode's `label`).
  */
 @Serializable
 @Resource("/api/v1/cloud/sessions")
+@Suppress("LongParameterList") // The page and each query parameter of the list, as TeamCode's.
 class CloudSessionsApi(
     val before: String? = null,
     val limit: Int? = null,
@@ -26,6 +29,7 @@ class CloudSessionsApi(
     val owner: List<String> = emptyList(),
     val status: List<String> = emptyList(),
     val scope: List<String> = emptyList(),
+    val label: List<String> = emptyList(),
 ) {
     /**
      * `GET`/`DELETE /api/v1/cloud/sessions/{id}`.
@@ -333,6 +337,8 @@ data class RunnerGitHubTokenResponse(
  * @property folderId With [deviceId]: one of its published folders.
  * @property resumeSessionId With [deviceId] and [folderId]: the device's conversation it continues.
  * @property launchId With [kind] `local`: the caller's own `ostrom <agent>` launch, still running.
+ * @property labels Its labels (`runners.cloud.labels.v1`, TeamCode's): at most 16, lowercase keys of 1 to 63
+ *   characters, values of at most 256 characters, not secret.
  */
 @Serializable
 data class CreateCloudSessionRequest(
@@ -354,6 +360,7 @@ data class CreateCloudSessionRequest(
     val folderId: String? = null,
     val resumeSessionId: String? = null,
     val launchId: String? = null,
+    val labels: Map<String, String>? = null,
 )
 
 /**
@@ -460,7 +467,8 @@ data class SessionLimitsDto(
  * `expired`). `createdBy` says who created it (`runners.cloud.onbehalf.v1`), absent for an older session. `launchId`
  * names the `ostrom <agent>` launch a local session is attached to (`runners.cloud.local.v1`). `automationId` names
  * the automation whose run started it (TeamCode's). `runId` names the workflow run whose agent node started it
- * (Ostrom's own, TeamCode has none), absent for any other session.
+ * (Ostrom's own, TeamCode has none), absent for any other session. `labels` are its labels
+ * (`runners.cloud.labels.v1`), absent when it has none.
  */
 @Serializable
 data class CloudSessionResponse(
@@ -502,6 +510,7 @@ data class CloudSessionResponse(
     val launchId: String? = null,
     val automationId: String? = null,
     val runId: String? = null,
+    val labels: Map<String, String>? = null,
 )
 
 /**

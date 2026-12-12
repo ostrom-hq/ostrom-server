@@ -445,6 +445,7 @@ class RunAutomationsUseCaseImpl(
             name = automation.definition.name,
             action = automation.definition.action,
             prompt = prompt,
+            test = run.source == RunSource.TEST,
         )
         val result = try {
             launcher.launch(request)

@@ -4,6 +4,7 @@ package run.ostrom.server.runners.domain
 import run.ostrom.server.kernel.audit.OrgAuditRecord
 import run.ostrom.server.kernel.audit.auditDetails
 import run.ostrom.server.kernel.errors.Pages
+import run.ostrom.server.kernel.launches.LaunchLabelRules
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.uuid.Uuid
@@ -25,6 +26,7 @@ import kotlin.uuid.Uuid
  * @property effort The agent's effort (reasoning level), if chosen.
  * @property automationId The automation whose run starts it (TeamCode's `CloudSessionDraft.automationId`); never from
  *   an API request.
+ * @property labels Its labels (`runners.cloud.labels.v1`), checked by [LaunchLabelRules].
  */
 data class CreateCloudSessionPayload(
     val name: String?,
@@ -39,6 +41,7 @@ data class CreateCloudSessionPayload(
     val mode: String? = null,
     val effort: String? = null,
     val automationId: Uuid? = null,
+    val labels: Map<String, String> = emptyMap(),
 )
 
 /** Creates a cloud session for the caller, within their organization's plan. */
@@ -52,6 +55,8 @@ interface CreateCloudSessionUseCase {
      * @return The session, `creating`.
      *
      * @throws InvalidCloudSessionRequestException When the request is malformed.
+     * @throws run.ostrom.server.kernel.launches.InvalidLabelException When a label is malformed, or there are too
+     *   many (400 `invalid_label`).
      * @throws CloudSessionLimitException When the organization runs as many sessions as its plan allows.
      * @throws CloudSessionRetainedLimitException When the member already keeps as many cloud sessions as allowed.
      * @throws CloudHoursExhaustedException When the organization used its hours of the period.
@@ -155,6 +160,7 @@ class CreateCloudSessionUseCaseImpl(
         ensureValid(name.length <= MAX_NAME_LENGTH && name.none { it.isISOControl() }) {
             "The name must be 1 to $MAX_NAME_LENGTH characters, without control characters."
         }
+        LaunchLabelRules.check(payload.labels)
         payload.repository?.let { validateRepository(it) }
         payload.environment?.let { environment ->
             ensureValid(payload.repository == null || environment.repositories.isEmpty()) {
@@ -198,6 +204,7 @@ class CreateCloudSessionUseCaseImpl(
             mode = mode,
             effort = payload.effort,
             automationId = payload.automationId,
+            labels = payload.labels,
         )
         return attributed(session, caller) to plan
     }
@@ -375,6 +382,8 @@ interface ListCloudSessionsUseCase {
      * @param owner The owner asked for (`runners.cloud.sessions.owner.v1`, TeamCode's `owner`): the caller's member
      *   id, or null for the caller.
      * @param states The statuses listed (TeamCode's `state`); every status when empty.
+     * @param labels Only the sessions carrying every one of these labels (TeamCode's `label`), at most
+     *   [LaunchLabelRules.MAX].
      *
      * @return The sessions, newest first.
      *
@@ -390,6 +399,7 @@ interface ListCloudSessionsUseCase {
         kinds: Set<SessionKind> = setOf(SessionKind.CLOUD),
         owner: String? = null,
         states: Set<SessionState> = emptySet(),
+        labels: Map<String, String> = emptyMap(),
     ): List<CloudSession>
 }
 
@@ -407,6 +417,7 @@ class ListCloudSessionsUseCaseImpl(private val repository: CloudSessionsReposito
         kinds: Set<SessionKind>,
         owner: String?,
         states: Set<SessionState>,
+        labels: Map<String, String>,
     ): List<CloudSession> {
         val size = limit ?: DEFAULT_PAGE
         ensureValid(size in 1..MAX_PAGE) { "The limit must be between 1 and $MAX_PAGE." }
@@ -414,7 +425,7 @@ class ListCloudSessionsUseCaseImpl(private val repository: CloudSessionsReposito
         // a transfer (TeamCode's rule).
         if (owner != null && owner != caller.memberId) throw CloudSessionsOwnerForbiddenException()
         // A `before` that names no session of the organization (forged, or another's) is a 400, not an empty page.
-        val page = repository.list(caller.orgId, caller.memberId, before, size, kinds, states)
+        val page = repository.list(caller.orgId, caller.memberId, before, size, kinds, states, labels)
         return Pages.checked("before", before, page) {
             repository.get(caller.orgId, it) != null
         }

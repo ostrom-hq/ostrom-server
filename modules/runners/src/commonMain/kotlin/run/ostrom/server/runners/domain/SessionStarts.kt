@@ -6,6 +6,7 @@ import dev.whyoleg.cryptography.algorithms.SHA256
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import run.ostrom.core.api.models.CloudSessionLabels
 import run.ostrom.server.automations.domain.StartRequestWait
 import run.ostrom.server.automations.domain.StartRequestWaits
 import run.ostrom.server.automations.domain.Wait
@@ -40,6 +41,7 @@ import kotlin.uuid.Uuid
  * @property message What the new session is for, its first message.
  * @property deviceId One of the owner's devices; the asking session's when absent.
  * @property folderId One of that device's published folders; the asking session's when it runs on the same device.
+ * @property labels The new session's labels, besides [SessionStartsImpl.PARENT_LABEL], which names the asking session.
  */
 data class SessionStartRequest(
     val name: String?,
@@ -50,6 +52,7 @@ data class SessionStartRequest(
     val message: String?,
     val deviceId: String?,
     val folderId: String?,
+    val labels: Map<String, String> = emptyMap(),
 )
 
 /** What came of a session's request to start another. */
@@ -119,7 +122,9 @@ fun interface StartSessionUseCase {
  * other means gains nothing.
  *
  * Ostrom's wait options are plain values: the device and folder options are their ids, their names in the fields' help.
- * Sessions have no labels: the first message's last lines name the asking session (TeamCode's `teamcode.parent`).
+ * The started session carries the label [PARENT_LABEL], the asking session's id, and its first message ends with a
+ * line naming the asking session, so that it knows whom to report to (TeamCode's). The request's own labels are kept
+ * when it is created at once; a start the owner approves carries [PARENT_LABEL] only, as TeamCode's.
  *
  * @param agents Reads the asking session's agent token.
  * @param sessions The sessions.
@@ -166,7 +171,7 @@ class SessionStartsImpl(
             throw invalid("invalid_message", "The prompt is at most $MAX_MESSAGE characters.")
         }
         val model = request.model ?: parent.model?.takeIf { request.agent == parent.agent.wire }
-        val choice = Choice(request.name, request.agent, model, request.effort, mode, message)
+        val choice = Choice(request.name, request.agent, model, request.effort, mode, message, request.labels)
         val draft = draft(parent, owner, choice, target)
         RemoteSessionRules.validateRemote(draft)
         // The same checks creation makes, before the owner is asked about a device or folder refused anyway.
@@ -297,6 +302,9 @@ class SessionStartsImpl(
             permissionMode = choice.mode,
             deviceId = target.first,
             folderId = target.second,
+            // Sorted, so that the draft, and the digest of its key, do not depend on the request's order.
+            labels = (choice.labels + (PARENT_LABEL to parent.id.toString())).entries.sortedBy { it.key }
+                .associate { it.key to it.value },
         )
 
     private fun fields(choice: Choice, ceiling: String, device: OwnedDevice, folder: DaemonFolder) = listOf(
@@ -337,6 +345,7 @@ class SessionStartsImpl(
         val effort: String?,
         val mode: String,
         val message: String,
+        val labels: Map<String, String> = emptyMap(),
     )
 
     /** The owner of the asking session, as creation reads them. */
@@ -352,6 +361,9 @@ class SessionStartsImpl(
     companion object {
         /** The credential the sessions started this way are created with: the server, for the owner. */
         const val CREDENTIAL = "session-starts"
+
+        /** The label naming the session that asked for this one (TeamCode's `teamcode.parent`). */
+        const val PARENT_LABEL = CloudSessionLabels.PARENT
         const val REFUSE = "refuse"
         const val APPROVE = "approve"
         const val APPROVE_ALWAYS = "approve_always"

@@ -55,7 +55,7 @@ private fun ApiCatalog.cloudSessionListing() {
             "`pausing`, `paused`, `resuming`, `transferring`, `terminated` or `failed` (400 `invalid_state` " +
             "otherwise); every status without it. A session an automation started names it in `automationId`, a " +
             "session a workflow run's agent node started names that run in `runId` (Ostrom's own). " +
-            DIRECTORY + ORG_RESOLUTION
+            LABEL_FILTER + DIRECTORY + ORG_RESOLUTION
         parameters {
             organizationHeader()
             queryText("scope", "`own` (the caller's sessions, the default) or `org` (the organization's directory).")
@@ -66,6 +66,7 @@ private fun ApiCatalog.cloudSessionListing() {
                 "A status of session to list, `creating`, `running`, `pausing`, `paused`, `resuming`, " +
                     "`transferring`, `terminated` or `failed`; repeat it to list several.",
             )
+            queryList("label", "Only sessions with these labels, each as `key=value`; repeat it for several.")
             queryText("before", "The `next` of the previous page.")
             queryLimit("How many sessions a page holds.", maximum = 50)
         }
@@ -82,9 +83,10 @@ private fun ApiCatalog.cloudSessionListing() {
                 )
             }
             badRequest(
-                "An unknown `kind` (`invalid_kind`) or `status` (`invalid_state`), `owner` or `scope` sent more than " +
-                    "once, an unknown `scope`, a filter with `scope=org`, or an `owner` of the directory that is " +
-                    "neither a member id nor a login (`invalid_query`).",
+                "An unknown `kind` (`invalid_kind`) or `status` (`invalid_state`), a `label` that is not a " +
+                    "well-formed `key=value` or more than 16 of them (`invalid_label`), `owner` or `scope` sent " +
+                    "more than once, an unknown `scope`, a filter with `scope=org`, or an `owner` of the directory " +
+                    "that is neither a member id nor a login (`invalid_query`).",
             )
             error(
                 HttpStatusCode.Forbidden,
@@ -95,6 +97,10 @@ private fun ApiCatalog.cloudSessionListing() {
         }
     }
 }
+
+/** The label filter's part of the listing's description. */
+private const val LABEL_FILTER = "With `runners.cloud.labels.v1` (TeamCode's), `label` (repeatable, `key=value`, the " +
+    "value after the first `=`, at most 16) lists only the sessions carrying every one of these labels. "
 
 /** The directory's part of the listing's description. */
 private const val DIRECTORY = "With `runners.cloud.directory.v1`, `scope=org` reads the organization's directory " +
@@ -127,7 +133,8 @@ private fun ApiCatalog.cloudSessionCreation() {
             "`idempotency_conflict`; concurrent requests with one key create one session and the others replay. A " +
             "malformed key is 400 `invalid_request`. The key is optional. A cloud session a member creates counts " +
             "toward the retained cap of its owner (the instance's `maxRetainedSessionsPerMember`, 0 for none): the " +
-            "sessions they keep, neither terminated nor failed, paused ones included. $WAITING_CAPACITY $STARTS " +
+            "sessions they keep, neither terminated nor failed, paused ones included. $WAITING_CAPACITY $LABELS " +
+            "$STARTS " +
             ORG_RESOLUTION
         parameters {
             onBehalfHeader()
@@ -158,8 +165,9 @@ private fun Responses.Builder.creationResponses() {
             ),
         )
     }
-    badRequest("A malformed `Idempotency-Key`, an unknown `kind`, or fields that do not fit the kind " +
-        "(`invalid_request`, `invalid_kind`, `invalid_session`, `invalid_mode`, `invalid_launch`); for a " +
+    badRequest("A malformed `Idempotency-Key`, an unknown `kind`, fields that do not fit the kind " +
+        "(`invalid_request`, `invalid_kind`, `invalid_session`, `invalid_mode`, `invalid_launch`), or malformed " +
+        "labels (`invalid_label`); for a " +
         "session's request, no `Idempotency-Key` (`idempotency_key_required`), no device or folder to " +
         "start on (`invalid_device`, `invalid_folder`), no prompt or a longer one (`invalid_message`), or " +
         "an unknown permission mode (`invalid_permission_mode`).")
@@ -188,6 +196,13 @@ private fun Responses.Builder.creationResponses() {
         "member (`invalid_effective_member`) or the folder is not published (`folder_not_published`).")
 }
 
+/** The labels' part of the creation's description. */
+private const val LABELS = "With `runners.cloud.labels.v1` (TeamCode's), `labels` are the session's: at most 16 " +
+    "pairs, lowercase keys of 1 to 63 characters (letters, digits, `.`, `_`, `/`, `-`, starting and ending with a " +
+    "letter or a digit), values of at most 256 characters without control characters, not secret (400 " +
+    "`invalid_label` otherwise); they are part of the request an `Idempotency-Key` is kept with, whatever their " +
+    "order, and are returned with the session, never changed."
+
 /** A session's request to start another, in the creation's description. */
 private const val STARTS = "With `runners.cloud.startrequests.v1`, a session's own agent token (scope " +
     "`sessions:session`) sends `kind: remote` to start a session for its owner in a published folder of one of " +
@@ -198,8 +213,9 @@ private const val STARTS = "With `runners.cloud.startrequests.v1`, a session's o
     "`resumeSessionId`. When the owner approves the asking session's tool uses in advance (its permission bypass), " +
     "the session is created at once (`201`); otherwise the owner is asked through a wait of the asking session " +
     "(`202`, `CloudSessionApproval`), whose answer creates it (approve, or approve and turn the asking session's " +
-    "bypass on) and wakes the asking session with a `result:` line saying what was started. The first message ends " +
-    "with lines naming the asking session. "
+    "bypass on) and wakes the asking session with a `result:` line saying what was started. The session carries the " +
+    "label `ostrom.parent`, the asking session's id (with `runners.cloud.labels.v1`; a session created at once keeps " +
+    "the request's own labels too), and its first message ends with lines naming the asking session. "
 
 private fun ApiCatalog.cloudSessionReading() {
     get("/api/v1/cloud/sessions/{id}") {

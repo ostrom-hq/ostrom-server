@@ -10,6 +10,7 @@ import run.ostrom.server.kernel.auth.PrincipalKind
 import run.ostrom.server.kernel.auth.SignedInDevices
 import run.ostrom.server.kernel.errors.ErrorKind
 import run.ostrom.server.kernel.errors.OstromException
+import run.ostrom.server.kernel.launches.LaunchLabelRules
 import run.ostrom.server.kernel.logging.Logger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
@@ -79,6 +80,7 @@ data class RemoteHost(
  *   (`runners.cloud.remote.daemon.v1`).
  * @property folderId With [deviceId], one of its published folders.
  * @property resumeSessionId With [deviceId] and [folderId], the device's conversation it continues.
+ * @property labels Its labels (`runners.cloud.labels.v1`), checked by [LaunchLabelRules].
  */
 data class RemoteSessionDraft(
     val name: String?,
@@ -91,6 +93,7 @@ data class RemoteSessionDraft(
     val deviceId: String? = null,
     val folderId: String? = null,
     val resumeSessionId: String? = null,
+    val labels: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -159,8 +162,11 @@ object RemoteSessionRules {
      * @return Its agent.
      * @throws RemoteSessionException `invalid_agent`, `invalid_folder`, `invalid_resume`, `invalid_directory_name` or
      *   `invalid_permission_mode` (400).
+     * @throws run.ostrom.server.kernel.launches.InvalidLabelException `invalid_label` (400), checked first as
+     *   TeamCode's `validate` does.
      */
     fun validateRemote(draft: RemoteSessionDraft): AgentKind {
+        LaunchLabelRules.check(draft.labels)
         val agent = AgentKind.fromWire(draft.agent)?.takeIf { it in REMOTE_AGENTS }
         val directory = draft.directoryName
         val resume = resumeProblem(draft, agent)
@@ -348,6 +354,7 @@ class CreateRemoteSessionUseCaseImpl(
             kind = SessionKind.REMOTE,
             host = RemoteHost(device, directory, mode, target.folderId, target.resumeSessionId),
             createdBy = caller.attribution,
+            labels = draft.labels,
         )
         return store(session, key, device)
     }
