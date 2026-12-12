@@ -975,4 +975,14 @@ val RunnersMigrations: List<SchemaMigration> = listOf(
                 ON runners_sessions (org_id, owner_id, state, created_at DESC, id DESC);
         """.trimIndent(),
     ),
+    // devices.details.v1: the devices list counts the sessions each device hosts in the organization, per status, in
+    // one grouped read (TeamCode's cloud_session_host_state); only the hosted sessions are indexed.
+    SchemaMigration(
+        version = 31,
+        name = "session_host_state",
+        sql = """
+            CREATE INDEX runners_sessions_host_state ON runners_sessions (org_id, host_device_id, state)
+                WHERE host_device_id IS NOT NULL;
+        """.trimIndent(),
+    ),
 )

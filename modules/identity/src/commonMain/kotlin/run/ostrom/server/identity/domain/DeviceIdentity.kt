@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.identity.domain
 
+import run.ostrom.server.kernel.auth.DaemonFolder
 import run.ostrom.server.kernel.auth.MemberDirectory
 import run.ostrom.server.kernel.errors.ErrorKind
 import run.ostrom.server.kernel.errors.OstromException
@@ -226,6 +227,16 @@ interface DevicesRepository {
      * @return At most [MAX_REGISTERED_DEVICES], the latest sign-in first.
      */
     suspend fun list(userId: Uuid): List<RegisteredDevice>
+
+    /**
+     * Reads the folders the devices' daemons published, in one read by the primary key's prefix
+     * (`devices.details.v1`).
+     *
+     * @param ids The devices.
+     *
+     * @return Each device's folders in order; none for a device that published nothing.
+     */
+    suspend fun folders(ids: Collection<Uuid>): Map<Uuid, List<DaemonFolder>>
 
     /**
      * Renames a device.

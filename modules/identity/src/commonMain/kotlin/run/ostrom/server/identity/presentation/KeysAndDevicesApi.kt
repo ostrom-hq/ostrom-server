@@ -108,6 +108,8 @@ data class ServiceKeysResponse(val items: List<ServiceKeyResponse>)
  * @property expiresAt When an `admin` token stops working; absent for `cli`.
  * @property daemon The device's daemon (`runners.cloud.remote.daemon.v1`); absent when it never polled or said it
  *   stopped.
+ * @property folders With `?include=folders` (`devices.details.v1`): the folders its daemon published.
+ * @property sessions With `?include=sessions` (`devices.details.v1`): the sessions it hosts in the organization.
  */
 @Serializable
 data class DeviceResponse(
@@ -125,7 +127,28 @@ data class DeviceResponse(
     val activeSessions: Int? = null,
     val current: Boolean? = null,
     val daemon: DaemonPresenceResponse? = null,
+    val folders: List<DeviceFolderResponse>? = null,
+    val sessions: HostedSessionsResponse? = null,
 )
+
+/**
+ * A folder a device's daemon published (contract `DeviceFolder`).
+ *
+ * @property id The daemon's key.
+ * @property name The folder's last segment.
+ * @property label How its owner recognizes it.
+ */
+@Serializable
+data class DeviceFolderResponse(val id: String, val name: String, val label: String? = null)
+
+/**
+ * The sessions of any kind a device hosts in the organization (contract `HostedSessions`); ended ones are not counted.
+ *
+ * @property running Every live status but paused.
+ * @property paused Paused.
+ */
+@Serializable
+data class HostedSessionsResponse(val running: Int, val paused: Int)
 
 /**
  * A device's daemon as the server last saw it (contract `DaemonPresence`).
@@ -185,6 +208,8 @@ fun SignedInDevice.toDeviceResponse(): DeviceResponse {
         activeSessions = activeSessions,
         current = current,
         daemon = daemon?.let { DaemonPresenceResponse(it.online, it.lastSeenAt.toString(), it.version, it.features) },
+        folders = folders?.map { DeviceFolderResponse(it.id, it.name, it.label) },
+        sessions = hostedSessions?.let { HostedSessionsResponse(it.running, it.paused) },
     )
     val token = elevated ?: return device
     return device.copy(

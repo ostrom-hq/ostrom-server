@@ -281,6 +281,18 @@ interface CloudSessionsRepository {
     ): List<DirectoryRow>
 
     /**
+     * The sessions the devices host in the organization, counted per device and status in one grouped read of
+     * `runners_sessions_host_state` (migration 31, TeamCode's `cloud_session_host_state`), for the devices list.
+     *
+     * @param orgId The organization.
+     * @param deviceIds The devices.
+     * @param states The statuses counted.
+     *
+     * @return One row per device and status that has a session; none for the others.
+     */
+    suspend fun hostedCounts(orgId: Uuid, deviceIds: Collection<Uuid>, states: List<SessionState>): List<HostedRow>
+
+    /**
      * A device daemon's queue (TeamCode's `DeviceDaemonStore.orders`): the organization's sessions started through the
      * device's daemon (a folder) that wait for their host and should run, oldest request first.
      *

@@ -160,8 +160,12 @@ class RunnersFeaturesTest {
         fun koin(wiring: AgentMessageWiring) = koinApplication {
             modules(module { single { config } }, module { single { wiring } })
         }.koin
-        assertTrue("runners.cloud.agentmessages.v1" in RunnersModule.features(koin(AgentMessageWiring(replies))))
-        assertFalse("runners.cloud.agentmessages.v1" in RunnersModule.features(koin(AgentMessageWiring(null))))
+        val served = RunnersModule.features(koin(AgentMessageWiring(replies)))
+        assertTrue("runners.cloud.agentmessages.v1" in served)
+        assertTrue("sessions.mcp.v1" in served, "The directory, the messages and the devices: the sessions' tools")
+        val unserved = RunnersModule.features(koin(AgentMessageWiring(null)))
+        assertFalse("runners.cloud.agentmessages.v1" in unserved)
+        assertFalse("sessions.mcp.v1" in unserved, "No messages, no sessions' tools")
     }
 
     @Test

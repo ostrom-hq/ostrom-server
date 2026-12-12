@@ -12,6 +12,7 @@ import run.ostrom.server.runners.domain.CreateKey
 import run.ostrom.server.runners.domain.KeyedCreateOutcome
 import run.ostrom.server.runners.domain.DesiredState
 import run.ostrom.server.runners.domain.DirectoryRow
+import run.ostrom.server.runners.domain.HostedRow
 import run.ostrom.server.runners.domain.GitHubAccessMode
 import run.ostrom.server.runners.domain.ExecutionSpec
 import run.ostrom.server.runners.domain.ExecutionStatus
@@ -385,6 +386,15 @@ class InMemoryCloudSessionsRepository : CloudSessionsRepository {
             .take(limit)
             .map { DirectoryRow(it.id, it.name, it.ownerId, it.createdAt) }
     }
+
+    override suspend fun hostedCounts(
+        orgId: Uuid,
+        deviceIds: Collection<Uuid>,
+        states: List<SessionState>,
+    ): List<HostedRow> = sessions.values
+        .filter { it.orgId == orgId && it.host?.deviceId in deviceIds && it.state in states }
+        .groupBy { it.host?.deviceId to it.state }
+        .map { (key, rows) -> HostedRow(key.first, key.second, rows.size) }
 
     override suspend fun daemonOrders(orgId: Uuid, deviceId: Uuid, limit: Int): List<CloudSession> = sessions.values
         .filter {

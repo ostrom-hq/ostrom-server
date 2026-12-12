@@ -4,6 +4,7 @@ package run.ostrom.server.identity.infrastructure
 import run.ostrom.server.identity.domain.DevicesRepository
 import run.ostrom.server.identity.domain.MAX_REGISTERED_DEVICES
 import run.ostrom.server.identity.domain.RegisteredDevice
+import run.ostrom.server.kernel.auth.DaemonFolder
 import run.ostrom.server.kernel.database.JdbcDatabase
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -52,6 +53,15 @@ class DevicesRepositoryImpl(private val database: JdbcDatabase) : DevicesReposit
             .orderBy(t.lastLoginAt to SortOrder.DESC, t.id to SortOrder.ASC)
             .limit(MAX_REGISTERED_DEVICES)
             .map { it.toDevice() }
+    }
+
+    // By the primary key's prefix (device_id, position): each device's folders in order, at most 64 each.
+    override suspend fun folders(ids: Collection<Uuid>): Map<Uuid, List<DaemonFolder>> = database.query {
+        val f = IdentityDeviceFolders
+        f.select(f.deviceId, f.folderId, f.name, f.label)
+            .where { f.deviceId inList ids.distinct() }
+            .orderBy(f.deviceId to SortOrder.ASC, f.position to SortOrder.ASC)
+            .groupBy({ it[f.deviceId] }, { DaemonFolder(it[f.folderId], it[f.name], it[f.label]) })
     }
 
     override suspend fun rename(id: Uuid, name: String): Boolean = database.query {

@@ -107,8 +107,10 @@ import run.ostrom.server.runners.domain.SessionAgentsImpl
 import run.ostrom.server.runners.domain.AgentMessageRateLimit
 import run.ostrom.server.runners.domain.SendAgentMessageUseCaseImpl
 import run.ostrom.server.runners.infrastructure.RunnersSessionInbox
+import run.ostrom.server.runners.infrastructure.RunnersSessionDevices
 import run.ostrom.server.automations.domain.AgentReplyWaits
 import run.ostrom.server.kernel.sessions.SessionInbox
+import run.ostrom.server.kernel.sessions.SessionDevices
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCase
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCaseImpl
 import run.ostrom.server.runners.domain.ListRunnersUseCase
@@ -331,6 +333,8 @@ object RunnersModule : ServerModule {
         single { AgentMessageWiring(getOrNull<AgentReplyWaits>()) }
         single { AgentMessageRateLimit(get()) }
         single<SessionInbox> { RunnersSessionInbox(get(), get(), get(), get()) }
+        // The devices list: a session's agent token lists its owner's devices, and each one's hosted sessions.
+        single<SessionDevices> { RunnersSessionDevices(get(), get()) }
         single<ChangeCloudSessionUseCase> { ChangeCloudSessionUseCaseImpl(get(), get(), get(), get()) }
         // Ostrom-On-Behalf-Of names a member by id or login, which the orgs module knows: without it, it is ignored.
         single<ResolveCloudActorUseCase> {
@@ -579,6 +583,9 @@ object RunnersModule : ServerModule {
             ServerFeatures.RUNNERS_CLOUD_DIRECTORY,
             // Messages between sessions, once the automations module keeps the senders' waits.
             ServerFeatures.RUNNERS_CLOUD_AGENT_MESSAGES.takeIf { koin.agentMessages() },
+            // The `ostrom-sessions` MCP server's tools: the directory, the messages and the devices' details (this
+            // module's SessionDevices, which the identity module's devices list reads).
+            ServerFeatures.SESSIONS_MCP.takeIf { koin.agentMessages() },
             // The recipe, the Git identity and the owner's values (none without the secrets module), once the orgs
             // module says who is an active member: without it, no session would prepare.
             ServerFeatures.RUNNERS_CLOUD_ENVIRONMENT.takeIf { members },

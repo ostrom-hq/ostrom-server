@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.identity.presentation
 
+import run.ostrom.server.identity.domain.DeviceDetail
 import run.ostrom.server.identity.domain.DeviceNotFoundException
+import run.ostrom.server.identity.domain.ListedDevices
 import run.ostrom.server.identity.domain.ServiceKeyNotFoundException
 import run.ostrom.server.kernel.auth.AuthenticatedPrincipal
 import run.ostrom.server.kernel.auth.OrgPrincipal
+import run.ostrom.server.kernel.auth.PrincipalKind
 import run.ostrom.server.kernel.auth.PrincipalOrgResolver
 import run.ostrom.server.kernel.auth.authenticated
 import run.ostrom.server.kernel.auth.requireOrgPrincipal
@@ -28,7 +31,9 @@ import kotlin.uuid.Uuid
  * personal token, so a leaked one cannot spread. The organization of the keys is the one `Ostrom-Org` names, or the
  * caller's only one; the tokens of `ostrom login --admin` are listed and signed out only in the one `Ostrom-Org`
  * names, a member's own, any member's for an owner or an admin. A member of another organization, an unknown key or a
- * device the caller may not sign out is answered 404.
+ * device the caller may not sign out is answered 404. With `devices.details.v1`, `include=folders,sessions` adds each
+ * device's published folders and the sessions it hosts in the organization, and a session's own agent token
+ * (`sessions:session`) lists its owner's devices (TeamCode #290).
  *
  * @param dependencies The use cases.
  */
@@ -53,9 +58,17 @@ fun Route.keysAndDevicesRoutes(dependencies: KeysAndDevicesRoutesDependencies) =
             call.respond(HttpStatusCode.NoContent)
         }
         get<DevicesApi> {
-            val principal = call.requireInteractiveLogin()
-            val devices = listDevices(principal.userId(), call.namedMember(orgs), principal.cliToken())
-            call.respond(DevicesResponse(devices.map { it.toDeviceResponse() }))
+            val include = DeviceDetail.parse(call.request.queryParameters.getAll(INCLUDE).orEmpty())
+            val ownerDevices = listSessionOwnerDevices.takeIf { call.requirePrincipal().kind == PrincipalKind.AGENT }
+            val listed = if (ownerDevices != null) {
+                ownerDevices(call.requirePrincipal())
+            } else {
+                val principal = call.requireInteractiveLogin()
+                val member = call.namedMember(orgs)
+                val devices = listDevices(principal.userId(), member, principal.cliToken())
+                ListedDevices(devices) { (member ?: call.requireOrgPrincipal(orgs, null)).orgId }
+            }
+            call.respond(DevicesResponse(addDeviceDetails(listed, include).map { it.toDeviceResponse() }))
         }
         patch<DevicesApi.Id, RenameDeviceRequest> { params, request ->
             val principal = call.requireInteractiveLogin()
@@ -71,13 +84,17 @@ fun Route.keysAndDevicesRoutes(dependencies: KeysAndDevicesRoutesDependencies) =
             call.respond(HttpStatusCode.NoContent)
         }
         get<MemberDevicesApi> { params ->
+            val include = DeviceDetail.parse(call.request.queryParameters.getAll(INCLUDE).orEmpty())
             call.requireInteractiveLogin()
             val caller = call.requireOrgPrincipal(orgs, null)
-            val devices = listMemberDevices(caller, params.memberId)
-            call.respond(DevicesResponse(devices.map { it.toDeviceResponse() }))
+            val devices = ListedDevices(listMemberDevices(caller, params.memberId)) { caller.orgId }
+            call.respond(DevicesResponse(addDeviceDetails(devices, include).map { it.toDeviceResponse() }))
         }
     }
 }
+
+/** The query parameter of the details a devices list adds (`devices.details.v1`). */
+private const val INCLUDE = "include"
 
 /** The `error.type` of a device that is not there for the caller where the contract names it. */
 private const val DEVICE_NOT_FOUND = "device_not_found"

@@ -21,11 +21,21 @@ private const val AUDIT_TAG = "audit"
 
 private const val NOTIFICATIONS_TAG = "notifications"
 
+/** The details a devices list adds on request (`devices.details.v1`, TeamCode #290). */
+private const val DETAILS = "With `devices.details.v1`, `include=folders,sessions` (comma-separated or repeated) " +
+    "adds to every line the folders its daemon published (`folders`, empty for none) and the sessions it hosts in " +
+    "the organization the request acts in, running (any live status but paused) and paused (`sessions`; ended ones " +
+    "not counted), read for all the devices at once: one read of the folders, one grouped count. "
+
+/** The values of `include`. */
+private const val INCLUDE_TEXT = "Comma-separated details to add: `folders`, `sessions`."
+
 /** The organization's service keys, the workstations where people are signed in, its audit log, the app's switches. */
 internal fun ApiCatalog.keysAndDevicesOperations() {
     serviceKeyOperations()
     deviceOperations()
     deviceChangeOperations()
+    memberDevicesOperations()
     orgAuditOperations()
     notificationPreferencesOperations()
 }
@@ -96,13 +106,28 @@ private fun ApiCatalog.deviceOperations() {
             "member of another organization gets 404. With `devices.v1`: the caller's registered devices (one per " +
             "installation of the CLI, with `createdAt`, `lastLoginAt`, `activeSessions`, `current` and " +
             "`osVersion`), then the tokens of CLIs older than that, each on its own; the CLI's own sign-in may " +
-            "read it too (`ostrom devices list`), an agent's token or a service key may not (403)."
+            "read it too (`ostrom devices list`), an agent's token or a service key may not (403). " + DETAILS +
+            "A session's own agent token (scope `sessions:session`) lists its owner's devices, `current` marking " +
+            "the one the session runs on (none for a cloud session), and counts the sessions in the session's " +
+            "organization; 403 `credential_scope` for an agent token issued before that scope, whose launch ended, " +
+            "that runs in no session or whose owner left."
         parameters {
             organizationHeader()
+            queryText("include", INCLUDE_TEXT)
         }
         responses {
             ok<DevicesResponse>("The workstations.")
+            badRequest("An unknown `include` (`invalid_query`).")
+            error(
+                HttpStatusCode.Forbidden,
+                "Neither a browser session nor the CLI's sign-in (`session_required`), or an agent token that may " +
+                    "not act as its session (`credential_scope`).",
+            )
             notFound("The caller is not a member of the organization `Ostrom-Org` names (`not_found`).")
+            conflict(
+                "`include=sessions` from a member of several organizations whose request names none " +
+                    "(`org_required`).",
+            )
         }
     }
 }
@@ -149,19 +174,25 @@ private fun ApiCatalog.deviceChangeOperations() {
                 "service key or an unknown id (`not_found`).")
         }
     }
+}
+
+/** An owner's or an admin's view of a member's workstations. */
+private fun ApiCatalog.memberDevicesOperations() {
     get("/api/v1/members/{memberId}/devices") {
         operationId = "listMemberDevices"
         tag(TAG)
         summary = "A member's devices (owner or admin)."
         description = "With `devices.v1`. An owner or an admin of the organization `Ostrom-Org` names reads the " +
             "devices of one of its members, as `GET /api/v1/devices` answers them to that member (`current` " +
-            "always false). A member gets 403."
+            "always false). A member gets 403. " + DETAILS
         parameters {
             organizationHeader()
             pathId("memberId", "The member.")
+            queryText("include", INCLUDE_TEXT)
         }
         responses {
             ok<DevicesResponse>("The member's workstations.")
+            badRequest("An unknown `include` (`invalid_query`).")
             notFound("A member of another organization, or an unknown id (`not_found`).")
         }
     }
