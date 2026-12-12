@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.identity.domain
 
+import run.ostrom.server.kernel.auth.DaemonFolder
 import run.ostrom.server.kernel.auth.DaemonPresence
 import run.ostrom.server.kernel.auth.DeviceRemovalListener
 import run.ostrom.server.kernel.auth.MemberDirectory
 import run.ostrom.server.kernel.auth.OrgPrincipal
 import run.ostrom.server.kernel.auth.OrgRole
+import run.ostrom.server.kernel.sessions.HostedSessionCount
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -41,6 +43,8 @@ private val DEVICES_MANAGERS: Set<OrgRole> = setOf(OrgRole.OWNER, OrgRole.ADMIN)
  * @property elevated The token of `ostrom login --admin` this line is, which has no device; null on any other line.
  * @property daemon A registered device's daemon (`runners.cloud.remote.daemon.v1`); null when it never polled or said
  *   it stopped, and on a line of a token.
+ * @property folders With `?include=folders` (`devices.details.v1`): the folders its daemon published; null otherwise.
+ * @property hostedSessions With `?include=sessions`: the sessions it hosts in the organization; null otherwise.
  */
 data class SignedInDevice(
     val id: Uuid,
@@ -54,6 +58,8 @@ data class SignedInDevice(
     val current: Boolean? = null,
     val elevated: ApiToken? = null,
     val daemon: DaemonPresence? = null,
+    val folders: List<DaemonFolder>? = null,
+    val hostedSessions: HostedSessionCount? = null,
 )
 
 /** Lists the workstations where the person is signed in. */

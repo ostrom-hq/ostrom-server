@@ -19,6 +19,7 @@ import run.ostrom.server.runners.domain.CreateKey
 import run.ostrom.server.runners.domain.DesiredState
 import run.ostrom.server.runners.domain.DirectoryRow
 import run.ostrom.server.runners.domain.GitHubAccessMode
+import run.ostrom.server.runners.domain.HostedRow
 import run.ostrom.server.runners.domain.KeyedCreateOutcome
 import run.ostrom.server.runners.domain.NoCloudSessionWritten
 import run.ostrom.server.runners.domain.RemoteSessionRules
@@ -28,6 +29,7 @@ import run.ostrom.server.runners.domain.SessionProfile
 import run.ostrom.server.runners.domain.SessionRef
 import run.ostrom.server.runners.domain.SessionState
 import run.ostrom.server.runners.domain.StartOutcome
+import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -259,6 +261,24 @@ class CloudSessionsRepositoryImpl(
         states.flatMap { state -> sessionDirectory(orgId, ownerId, before, limit, state).map(::toDirectoryRow) }
             .sortedWith(compareByDescending<DirectoryRow> { it.createdAt }.thenByDescending { it.id.toString() })
             .take(limit)
+    }
+
+    // The devices list (`?include=sessions`): one grouped count from `runners_sessions_host_state` (migration 31).
+    override suspend fun hostedCounts(
+        orgId: Uuid,
+        deviceIds: Collection<Uuid>,
+        states: List<SessionState>,
+    ): List<HostedRow> = if (deviceIds.isEmpty()) {
+        emptyList()
+    } else {
+        database.inOrg(orgId) {
+            val s = RunnersSessionsTable
+            // COUNT(state): every column the read needs is in the index, so it reads no row.
+            val count = s.state.count()
+            sessionHostedCounts(orgId, deviceIds, states, count).map {
+                HostedRow(it[s.hostDeviceId], SessionState.fromWire(it[s.state]), it[count].toInt())
+            }
+        }
     }
 
     // Read every second by each waiting daemon: the partial index of version 25 holds only the waiting sessions.
@@ -513,6 +533,25 @@ internal fun sessionDirectory(orgId: Uuid, ownerId: String?, before: Uuid?, limi
         .where { (s.orgId eq orgId) and owner and (s.state eq state.wire) and cursor }
         .orderBy(s.createdAt to SortOrder.DESC, s.id to SortOrder.DESC)
         .limit(limit)
+}
+
+/**
+ * The sessions of the devices in [states], counted per device and status: an index-only read of
+ * `runners_sessions_host_state` (migration 31).
+ */
+internal fun sessionHostedCounts(
+    orgId: Uuid,
+    deviceIds: Collection<Uuid>,
+    states: List<SessionState>,
+    count: Expression<Long>,
+): Query {
+    val s = RunnersSessionsTable
+    return s.select(s.hostDeviceId, s.state, count)
+        .where {
+            (s.orgId eq orgId) and (s.hostDeviceId inList deviceIds.distinct()) and
+                (s.state inList states.map { it.wire })
+        }
+        .groupBy(s.hostDeviceId, s.state)
 }
 
 /** A row of [sessionDirectory]. */

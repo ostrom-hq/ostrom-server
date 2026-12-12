@@ -16,6 +16,7 @@ import run.ostrom.server.identity.domain.DeviceLimitException
 import run.ostrom.server.identity.domain.DeviceSignIn
 import run.ostrom.server.identity.domain.DeviceSignInRequest
 import run.ostrom.server.identity.domain.DevicesRepository
+import run.ostrom.server.kernel.auth.DaemonFolder
 import run.ostrom.server.identity.domain.MAX_REGISTERED_DEVICES
 import run.ostrom.server.identity.domain.RegisteredDevice
 import run.ostrom.server.kernel.auth.MemberDirectory
@@ -298,6 +299,7 @@ class InMemoryElevatedTokensRepository(private val tokens: InMemoryApiTokensRepo
 
 class InMemoryDevicesRepository(private val tokens: InMemoryApiTokensRepository) : DevicesRepository {
     val devices = mutableMapOf<Uuid, RegisteredDevice>()
+    val published = mutableMapOf<Uuid, List<DaemonFolder>>()
     var refuseRename = false
     var refuseRemove = false
 
@@ -312,6 +314,9 @@ class InMemoryDevicesRepository(private val tokens: InMemoryApiTokensRepository)
 
     override suspend fun list(userId: Uuid): List<RegisteredDevice> =
         devices.values.filter { it.userId == userId }.sortedByDescending { it.lastLoginAt }
+
+    override suspend fun folders(ids: Collection<Uuid>): Map<Uuid, List<DaemonFolder>> =
+        published.filterKeys { it in ids }
 
     override suspend fun rename(id: Uuid, name: String): Boolean {
         if (refuseRename) return false

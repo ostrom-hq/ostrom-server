@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.identity.presentation
 
+import run.ostrom.server.identity.domain.AddDeviceDetailsUseCase
 import run.ostrom.server.identity.domain.CreateServiceKeyUseCase
 import run.ostrom.server.identity.domain.DeleteServiceKeyUseCase
 import run.ostrom.server.identity.domain.ListDevicesUseCase
 import run.ostrom.server.identity.domain.ListMemberDevicesUseCase
 import run.ostrom.server.identity.domain.ListServiceKeysUseCase
+import run.ostrom.server.identity.domain.ListSessionOwnerDevicesUseCase
 import run.ostrom.server.identity.domain.RenameDeviceUseCase
 import run.ostrom.server.identity.domain.SignOutDeviceUseCase
 import run.ostrom.server.kernel.auth.PrincipalOrgResolver
@@ -21,6 +23,9 @@ import run.ostrom.server.kernel.auth.PrincipalOrgResolver
  * @property signOutDevice Signs one out.
  * @property renameDevice Renames a registered one.
  * @property listMemberDevices Lists a member's, for an owner or an admin.
+ * @property addDeviceDetails Adds the folders and hosted sessions a list asks for (`devices.details.v1`).
+ * @property listSessionOwnerDevices Lists a session's owner's devices for its agent token; null without the runners
+ *   module, when no agent token lists any.
  */
 data class KeysAndDevicesRoutesDependencies(
     val orgs: PrincipalOrgResolver,
@@ -31,4 +36,6 @@ data class KeysAndDevicesRoutesDependencies(
     val signOutDevice: SignOutDeviceUseCase,
     val renameDevice: RenameDeviceUseCase,
     val listMemberDevices: ListMemberDevicesUseCase,
+    val addDeviceDetails: AddDeviceDetailsUseCase,
+    val listSessionOwnerDevices: ListSessionOwnerDevicesUseCase? = null,
 )

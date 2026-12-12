@@ -129,3 +129,12 @@ val DIRECTORY_STATES: List<SessionState> = listOf(
  * @property createdAt When it was created.
  */
 data class DirectoryRow(val id: Uuid, val name: String, val ownerId: String, val createdAt: Instant)
+
+/**
+ * How many sessions of one status a device hosts, as [CloudSessionsRepository.hostedCounts] reads them.
+ *
+ * @property deviceId The device (the column is nullable; a counted row always has one).
+ * @property state The status.
+ * @property count How many.
+ */
+data class HostedRow(val deviceId: Uuid?, val state: SessionState, val count: Int)

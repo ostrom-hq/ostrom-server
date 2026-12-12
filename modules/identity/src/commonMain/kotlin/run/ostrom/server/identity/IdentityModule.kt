@@ -55,7 +55,10 @@ import run.ostrom.server.identity.domain.LinkIdentityUseCase
 import run.ostrom.server.identity.domain.LinkIdentityUseCaseImpl
 import run.ostrom.server.identity.domain.ListAuditEventsUseCase
 import run.ostrom.server.identity.domain.ListAuditEventsUseCaseImpl
+import run.ostrom.server.identity.domain.AddDeviceDetailsUseCase
+import run.ostrom.server.identity.domain.AddDeviceDetailsUseCaseImpl
 import run.ostrom.server.identity.domain.ListDevicesUseCase
+import run.ostrom.server.identity.domain.ListSessionOwnerDevicesUseCaseImpl
 import run.ostrom.server.identity.domain.ListDevicesUseCaseImpl
 import run.ostrom.server.identity.domain.ListMemberDevicesUseCase
 import run.ostrom.server.identity.domain.ListMemberDevicesUseCaseImpl
@@ -197,6 +200,7 @@ import run.ostrom.server.identity.infrastructure.DeviceDaemonsImpl
 import run.ostrom.server.identity.domain.SignedInDevicesImpl
 import run.ostrom.server.kernel.auth.TokenAuthenticator
 import run.ostrom.server.kernel.database.JdbcDatabase
+import run.ostrom.server.kernel.sessions.SessionDevices
 import run.ostrom.server.kernel.database.ScheduledJob
 import run.ostrom.server.kernel.database.SchemaMigration
 import run.ostrom.server.kernel.database.repeatDue
@@ -329,7 +333,15 @@ object IdentityModule : ServerModule {
         single<ListMemberDevicesUseCase> {
             ListMemberDevicesUseCaseImpl(getOrNull<MemberDirectory>() ?: NoMemberDirectory, get())
         }
-        single { KeysAndDevicesRoutesDependencies(get(), get(), get(), get(), get(), get(), get(), get()) }
+        // devices.details.v1: the folders here, the hosted sessions and a session's agent token through the runners
+        // module's SessionDevices (without it, a device hosts none and no agent token lists any).
+        single<AddDeviceDetailsUseCase> { AddDeviceDetailsUseCaseImpl(get(), getOrNull<SessionDevices>()) }
+        single {
+            val owners = getOrNull<SessionDevices>()?.let { sessions ->
+                ListSessionOwnerDevicesUseCaseImpl(sessions, getOrNull<MemberDirectory>(), get())
+            }
+            KeysAndDevicesRoutesDependencies(get(), get(), get(), get(), get(), get(), get(), get(), get(), owners)
+        }
         single<StartDeviceAuthorizationUseCase> {
             StartDeviceAuthorizationUseCaseImpl(get(), get(), get(), get(), get())
         }
@@ -491,5 +503,12 @@ object IdentityModule : ServerModule {
      * service-key scopes.
      */
     override suspend fun features(koin: Koin): Set<String> =
-        setOf(ServerFeatures.AUDIT, ServerFeatures.DEVICES, ServerFeatures.SERVICE_KEY_SCOPES)
+        setOfNotNull(
+            ServerFeatures.AUDIT,
+            ServerFeatures.DEVICES,
+            ServerFeatures.SERVICE_KEY_SCOPES,
+            // The devices' folders and hosted sessions, and a session's agent token listing its owner's devices,
+            // once the runners module reads the sessions.
+            ServerFeatures.DEVICES_DETAILS.takeIf { koin.getOrNull<SessionDevices>() != null },
+        )
 }
