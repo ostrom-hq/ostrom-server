@@ -79,9 +79,23 @@ const val ARTIFACTS_WRITE_SCOPE = "artifacts:write"
  */
 const val GUIDANCE_SCOPE = "guidance"
 
+/**
+ * The scope with which a session's agent reads the organization's directory of sessions, writes to other sessions and
+ * asks its owner to start one (`runners.cloud.directory.v1`, TeamCode's `sessions` scope of the execution credential).
+ * Only an agent token holds it, from its issue: one issued before it existed is refused (`credential_scope`) until its
+ * session starts again.
+ */
+const val SESSIONS_SESSION_SCOPE = "sessions:session"
+
 /** The scopes an agent token is issued with. */
-val AGENT_SCOPES: Set<String> =
-    setOf(AGENT_SCOPE, WORKFLOW_SESSION_SCOPE, MEMORY_SCOPE, ARTIFACTS_WRITE_SCOPE, GUIDANCE_SCOPE)
+val AGENT_SCOPES: Set<String> = setOf(
+    AGENT_SCOPE,
+    WORKFLOW_SESSION_SCOPE,
+    MEMORY_SCOPE,
+    ARTIFACTS_WRITE_SCOPE,
+    GUIDANCE_SCOPE,
+    SESSIONS_SESSION_SCOPE,
+)
 
 /**
  * The scope that answers a gate. No token the person can create or the CLI holds has it (audit S2-04, S2-31): such a
@@ -94,8 +108,12 @@ const val ANSWER_SCOPE = "gates:answer"
 /** The scope that edits workflows: the CLI never gets it (S2-04), so an agent cannot remove its own gate. */
 const val WORKFLOWS_WRITE_SCOPE = "workflows:write"
 
-/** Scopes no token holds, whatever was asked or a stored row says: answering, an agent's, a browser session's. */
-val NEVER_ON_A_TOKEN: Set<String> = setOf(ANSWER_SCOPE, AGENT_SCOPE, WORKFLOW_SESSION_SCOPE, ALL_USER_SCOPES)
+/**
+ * Scopes no token a person makes holds, whatever was asked or a stored row says: answering, an agent's, a browser
+ * session's.
+ */
+val NEVER_ON_A_TOKEN: Set<String> =
+    setOf(ANSWER_SCOPE, AGENT_SCOPE, WORKFLOW_SESSION_SCOPE, SESSIONS_SESSION_SCOPE, ALL_USER_SCOPES)
 
 /**
  * The scopes the CLI token gets: what `ostrom` does for its user (`ostrom receipts` and `verify` read the receipts of

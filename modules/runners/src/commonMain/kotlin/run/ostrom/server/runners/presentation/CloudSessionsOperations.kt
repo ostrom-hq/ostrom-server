@@ -2,6 +2,9 @@
 package run.ostrom.server.runners.presentation
 
 import io.ktor.http.HttpStatusCode
+import io.ktor.openapi.JsonSchema
+import io.ktor.openapi.ReferenceOr
+import io.ktor.openapi.jsonSchema
 import run.ostrom.server.kernel.http.docs.ApiCatalog
 import run.ostrom.server.kernel.http.docs.badRequest
 import run.ostrom.server.kernel.http.docs.body
@@ -50,9 +53,10 @@ private fun ApiCatalog.cloudSessionListing() {
             "`pausing`, `paused`, `resuming`, `transferring`, `terminated` or `failed` (400 `invalid_state` " +
             "otherwise); every status without it. A session an automation started names it in `automationId`, a " +
             "session a workflow run's agent node started names that run in `runId` (Ostrom's own). " +
-            ORG_RESOLUTION
+            DIRECTORY + ORG_RESOLUTION
         parameters {
             organizationHeader()
+            queryText("scope", "`own` (the caller's sessions, the default) or `org` (the organization's directory).")
             queryList("kind", "The kind of session to list, `cloud`, `remote` or `local`; repeat it to list several.")
             queryText("owner", "The caller's member id; anything else is refused.")
             queryList(
@@ -64,16 +68,41 @@ private fun ApiCatalog.cloudSessionListing() {
             queryLimit("How many sessions a page holds.", maximum = 50)
         }
         responses {
-            ok<CloudSessionsResponse>("A page of the caller's sessions, newest first, with the cursor of the next.")
+            HttpStatusCode.OK {
+                description = "A page of the caller's sessions (`CloudSessionsResponse`), or of the organization's " +
+                    "directory with `scope=org` (`CloudSessionDirectoryPage`), newest first, with the cursor of the " +
+                    "next."
+                schema = JsonSchema(
+                    anyOf = listOf(
+                        ReferenceOr.Value(jsonSchema<CloudSessionsResponse>()),
+                        ReferenceOr.Value(jsonSchema<CloudSessionDirectoryPage>()),
+                    ),
+                )
+            }
             badRequest(
-                "An unknown `kind` (`invalid_kind`) or `status` (`invalid_state`), or `owner` sent more than once " +
-                    "(`invalid_query`).",
+                "An unknown `kind` (`invalid_kind`) or `status` (`invalid_state`), `owner` or `scope` sent more than " +
+                    "once, an unknown `scope`, a filter with `scope=org`, or an `owner` of the directory that is " +
+                    "neither a member id nor a login (`invalid_query`).",
             )
-            error(HttpStatusCode.Forbidden, "`owner` names anyone but the caller (`forbidden`).")
+            error(
+                HttpStatusCode.Forbidden,
+                "`owner` names anyone but the caller (`forbidden`); with `scope=org`, an agent token without " +
+                    "`sessions:session`, whose launch ended or that runs in no session (`credential_scope`).",
+            )
             notFound("The caller is no member of an organization the request can act in (`not_found`).")
         }
     }
 }
+
+/** The directory's part of the listing's description. */
+private const val DIRECTORY = "With `runners.cloud.directory.v1`, `scope=org` reads the organization's directory " +
+    "instead (TeamCode's team directory): every member's sessions of any kind that still run or are paused " +
+    "(`creating`, `running`, `pausing`, `paused`, `resuming`), newest first, each with its id, name, owner, owner's " +
+    "login and creation date only. Any member reads it, and a session's own agent token (scope `sessions:session`; " +
+    "403 `credential_scope` for one issued before it, whose launch ended, or that runs in no session). `owner` names " +
+    "one member by id or login (one nobody has lists nothing), `before` and `limit` (1 to 50, 50 by default) page " +
+    "it; `status`, `kind` and `label` are refused (400 `invalid_query`), since a filter on what it does not show " +
+    "would tell it anyway. `scope=own`, or none, is the caller's list as below. "
 
 private fun ApiCatalog.cloudSessionCreation() {
     post("/api/v1/cloud/sessions") {

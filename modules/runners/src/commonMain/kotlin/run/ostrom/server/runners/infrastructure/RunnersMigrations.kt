@@ -964,4 +964,15 @@ val RunnersMigrations: List<SchemaMigration> = listOf(
                 WHERE capacity_waiting_since IS NOT NULL;
         """.trimIndent(),
     ),
+    // runners.cloud.directory.v1: the organization's directory reads one bounded page per live status, newest first,
+    // of the organization or of one owner (TeamCode's cloud_session_team_state and cloud_session_owner_state).
+    SchemaMigration(
+        version = 30,
+        name = "session_directory",
+        sql = """
+            CREATE INDEX runners_sessions_org_state ON runners_sessions (org_id, state, created_at DESC, id DESC);
+            CREATE INDEX runners_sessions_owner_state
+                ON runners_sessions (org_id, owner_id, state, created_at DESC, id DESC);
+        """.trimIndent(),
+    ),
 )

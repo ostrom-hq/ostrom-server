@@ -32,6 +32,7 @@ class TokenScopesTest {
     @Test
     fun theCatalogueNeverListsAScopeNoTokenHolds() {
         assertTrue(PERSONAL_TOKEN_SCOPE_NAMES.none { it in NEVER_ON_A_TOKEN })
+        assertTrue("sessions:session" in NEVER_ON_A_TOKEN, "Only a session's agent token acts as its session")
         // An agent's, and a scope that no longer allows more than billing:read (S2-52).
         assertTrue("billing:manage" !in PERSONAL_TOKEN_SCOPE_NAMES)
         assertTrue(NOTIFICATIONS_WRITE_SCOPE !in PERSONAL_TOKEN_SCOPE_NAMES)

@@ -260,6 +260,27 @@ interface CloudSessionsRepository {
     suspend fun findLocal(orgId: Uuid, launchId: String): CloudSession?
 
     /**
+     * A page of the organization's directory ([ListSessionDirectoryUseCase]): one bounded read per status of
+     * [states], each in order from its index, merged newest first (with `state IN (…)` the planner would read every
+     * live session of the organization and sort them). Only the columns the directory shows.
+     *
+     * @param orgId The organization.
+     * @param ownerId One owner, or null for every member.
+     * @param before The cursor: only sessions created before it.
+     * @param limit The most rows.
+     * @param states The statuses listed.
+     *
+     * @return The rows, newest first.
+     */
+    suspend fun directory(
+        orgId: Uuid,
+        ownerId: String?,
+        before: Uuid?,
+        limit: Int,
+        states: List<SessionState>,
+    ): List<DirectoryRow>
+
+    /**
      * A device daemon's queue (TeamCode's `DeviceDaemonStore.orders`): the organization's sessions started through the
      * device's daemon (a folder) that wait for their host and should run, oldest request first.
      *

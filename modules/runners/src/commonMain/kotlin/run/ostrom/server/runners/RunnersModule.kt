@@ -100,6 +100,10 @@ import run.ostrom.server.runners.domain.IssueTerminalTicketUseCase
 import run.ostrom.server.runners.domain.IssueTerminalTicketUseCaseImpl
 import run.ostrom.server.runners.domain.ListCloudSessionsUseCase
 import run.ostrom.server.runners.domain.ListCloudSessionsUseCaseImpl
+import run.ostrom.server.runners.domain.ListSessionDirectoryUseCase
+import run.ostrom.server.runners.domain.ListSessionDirectoryUseCaseImpl
+import run.ostrom.server.runners.domain.SessionAgents
+import run.ostrom.server.runners.domain.SessionAgentsImpl
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCase
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCaseImpl
 import run.ostrom.server.runners.domain.ListRunnersUseCase
@@ -210,6 +214,7 @@ import run.ostrom.server.runners.domain.RefuseRemoteHostUseCase
 import run.ostrom.server.runners.domain.RefuseRemoteHostUseCaseImpl
 import run.ostrom.server.kernel.auth.DeviceDaemons
 import run.ostrom.server.secrets.domain.SecretCipher
+import run.ostrom.server.kernel.auth.AgentMembers
 import run.ostrom.server.kernel.auth.MemberLogins
 import run.ostrom.server.kernel.sessions.CloudAgentSessions
 import run.ostrom.server.kernel.sessions.CloudSessionWakes
@@ -310,6 +315,12 @@ object RunnersModule : ServerModule {
         }
         single<GetCloudSessionUseCase> { GetCloudSessionUseCaseImpl(get(), get()) }
         single<ListCloudSessionsUseCase> { ListCloudSessionsUseCaseImpl(get()) }
+        // The organization's directory, and a session's agent token read as its session (the launches module's
+        // AgentMembers; without it, no agent token is anyone here).
+        single<ListSessionDirectoryUseCase> {
+            ListSessionDirectoryUseCaseImpl(get(), getOrNull<MemberLogins>() ?: NoMemberLogins)
+        }
+        single<SessionAgents> { SessionAgentsImpl(getOrNull<AgentMembers>(), get()) }
         single<ChangeCloudSessionUseCase> { ChangeCloudSessionUseCaseImpl(get(), get(), get(), get()) }
         // Ostrom-On-Behalf-Of names a member by id or login, which the orgs module knows: without it, it is ignored.
         single<ResolveCloudActorUseCase> {
@@ -429,7 +440,7 @@ object RunnersModule : ServerModule {
             val inference = get<InferenceWiring>().store?.let { RunnerInferenceUseCaseImpl(get(), it) }
             CloudSessionsRoutesDependencies(
                 get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), environment, get(), get(), get(),
-                inference, get(), get(),
+                inference, get(), get(), get(), get(),
             )
         }
         single<ListRunnersUseCase> { ListRunnersUseCaseImpl(get(), get()) }
@@ -548,6 +559,8 @@ object RunnersModule : ServerModule {
             ServerFeatures.RUNNERS_CLOUD_IDEMPOTENCY,
             // `owner` on the listing: the caller's own sessions only, administrators included.
             ServerFeatures.RUNNERS_CLOUD_SESSIONS_OWNER,
+            // The organization's directory (`?scope=org`), for any member and a session's own agent token.
+            ServerFeatures.RUNNERS_CLOUD_DIRECTORY,
             // The recipe, the Git identity and the owner's values (none without the secrets module), once the orgs
             // module says who is an active member: without it, no session would prepare.
             ServerFeatures.RUNNERS_CLOUD_ENVIRONMENT.takeIf { members },

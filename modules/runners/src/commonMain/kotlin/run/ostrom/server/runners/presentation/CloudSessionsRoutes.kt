@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.runners.presentation
 
+import run.ostrom.core.api.models.CloudSessionScopes
 import run.ostrom.server.kernel.auth.authenticated
 import run.ostrom.server.kernel.auth.requirePrincipal
 import run.ostrom.server.kernel.http.bodyLimit
@@ -13,6 +14,7 @@ import run.ostrom.server.runners.domain.CloudSessionNotFoundException
 import run.ostrom.server.runners.domain.GitHubOwnerOnlyException
 import run.ostrom.server.runners.domain.CreateCloudSessionPayload
 import run.ostrom.server.runners.domain.InvalidCloudSessionRequestException
+import run.ostrom.server.runners.domain.RemoteSessionRules
 import run.ostrom.server.runners.domain.RepositorySpec
 import run.ostrom.server.runners.domain.RunnerEnvironmentUseCase
 import run.ostrom.server.runners.domain.RunnerExecutionRequest
@@ -44,6 +46,11 @@ import kotlin.uuid.Uuid
 fun Route.cloudSessionsRoutes(dependencies: CloudSessionsRoutesDependencies) = with(dependencies) {
     authenticated {
         get<CloudSessionsApi> { params ->
+            when (atMostOnce("scope", params.scope)) {
+                null, CloudSessionScopes.OWN -> Unit
+                CloudSessionScopes.ORG -> return@get call.respond(directory(call, params))
+                else -> throw RemoteSessionRules.invalid("invalid_query", "Use scope=own or scope=org.")
+            }
             val caller = orgResolver.callerOf(call.requirePrincipal(), CLOUD_READ)
             val kinds = kinds(params.kind)
             val owner = atMostOnce("owner", params.owner)

@@ -198,9 +198,9 @@ class TokenUseCasesTest {
         assertEquals(TokenKind.AGENT, issued.token.kind)
         assertEquals("osa_secret1", issued.secret)
         assertEquals(
-            setOf(AGENT_SCOPE, "workflow:session", "memory:use", "artifacts:write", "guidance"),
+            setOf(AGENT_SCOPE, "workflow:session", "memory:use", "artifacts:write", "guidance", "sessions:session"),
             issued.token.scopes,
-            "Its session, its workflow step, the memory, the artifacts and the capacity advice",
+            "Its session, its workflow step, the memory, the artifacts, the capacity advice and the other sessions",
         )
         assertEquals("run-1", issued.token.agentSessionId)
         assertEquals(orgId, issued.token.orgId)
