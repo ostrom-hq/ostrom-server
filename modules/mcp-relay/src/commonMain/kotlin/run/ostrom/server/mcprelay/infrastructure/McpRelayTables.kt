@@ -25,6 +25,8 @@ internal object McpRelayServers : Table("mcp_relay_servers") {
     val version = integer("version")
     val createdAt = instant("created_at")
     val ownerMemberId = uuid("owner_member_id").nullable()
+    val oauth = text("oauth").nullable()
+    val oauthClientSecretId = uuid("oauth_client_secret_id").nullable()
 
     override val primaryKey = PrimaryKey(id)
 }
@@ -112,4 +114,60 @@ internal object McpRelayStdioStates : Table("mcp_relay_stdio_states") {
     val state = text("state")
     val failure = text("failure").nullable()
     val changedAt = instant("changed_at")
+}
+
+/** The OAuth client used with a server's authorization server, one per server, bound to the issuer it was used with. */
+internal object McpRelayOAuthClients : Table("mcp_relay_oauth_clients") {
+    val serverId = uuid("server_id")
+    val orgId = uuid("org_id")
+    val issuer = text("issuer")
+    val registration = text("registration")
+    val clientId = text("client_id")
+    val secretSealed = text("secret_sealed").nullable()
+    val clientAuth = text("client_auth")
+    val createdAt = instant("created_at")
+
+    override val primaryKey = PrimaryKey(serverId)
+}
+
+/** The OAuth tokens of a server: one row per member of a per-member server, one with no subject for a shared one. */
+internal object McpRelayOAuthTokens : Table("mcp_relay_oauth_tokens") {
+    val orgId = uuid("org_id")
+    val serverId = uuid("server_id")
+    val subjectId = uuid("subject_id").nullable()
+    val assignedAt = instant("assigned_at").nullable()
+    val tokensSealed = text("tokens_sealed")
+    val origin = text("origin")
+    val state = text("state")
+    val failure = text("failure").nullable()
+    val scope = text("scope").nullable()
+    val requiredScope = text("required_scope").nullable()
+    val expiresAt = instant("expires_at").nullable()
+    val refreshable = bool("refreshable")
+    val tokenVersion = integer("token_version")
+    val refreshPending = bool("refresh_pending")
+    val refreshStartedAt = instant("refresh_started_at").nullable()
+    val connectedBy = uuid("connected_by").nullable()
+    val connectedAt = instant("connected_at")
+    val refreshedAt = instant("refreshed_at")
+}
+
+/** The pending authorizations, by the SHA-256 of their `state`, each living ten minutes. */
+internal object McpRelayOAuthFlows : Table("mcp_relay_oauth_flows") {
+    val id = text("id")
+    val orgId = uuid("org_id")
+    val memberId = uuid("member_id")
+    val serverId = uuid("server_id")
+    val subjectId = uuid("subject_id").nullable()
+    val assignedAt = instant("assigned_at").nullable()
+    val verifierSealed = text("verifier_sealed")
+    val origin = text("origin")
+    val issRequired = bool("iss_required")
+    val redirectUri = text("redirect_uri")
+    val scope = text("scope").nullable()
+    val browserHash = text("browser_hash")
+    val expiresAt = instant("expires_at")
+    val createdAt = instant("created_at")
+
+    override val primaryKey = PrimaryKey(id)
 }

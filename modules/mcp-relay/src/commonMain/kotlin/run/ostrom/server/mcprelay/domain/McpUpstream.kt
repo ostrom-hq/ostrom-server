@@ -12,12 +12,14 @@ import kotlin.time.Duration
  * @property credential The credential sent to an HTTP server (the member's own for a per-member server).
  * @property secretEnv The decrypted secret variables of a stdio server, by name.
  * @property processKey The stdio process this member uses: shared per server version, or per member.
+ * @property oauth Whose OAuth tokens an OAuth server is called with (docs/mcp-oauth.md); null without OAuth.
  */
 data class UpstreamTarget(
     val server: McpServer,
     val credential: SecretValue?,
     val secretEnv: Map<String, SecretValue>,
     val processKey: String,
+    val oauth: McpOAuthBinding? = null,
 ) {
     /** Every secret value of the target, scrubbed from whatever comes back. */
     val secretValues: List<String> get() = listOfNotNull(credential?.reveal()) + secretEnv.values.map { it.reveal() }
@@ -40,8 +42,13 @@ sealed interface UpstreamResult<out T> {
      *
      * @property outcome The journal outcome.
      * @property message For the agent.
+     * @property authorizationRequired An OAuth server someone must connect: a `tools/list` answers JSON-RPC `-32010`.
      */
-    data class Failure(val outcome: McpOutcome, val message: String) : UpstreamResult<Nothing>
+    data class Failure(
+        val outcome: McpOutcome,
+        val message: String,
+        val authorizationRequired: Boolean = false,
+    ) : UpstreamResult<Nothing>
 }
 
 /** Talks to an upstream MCP server. Implementations never log arguments, results or credentials. */

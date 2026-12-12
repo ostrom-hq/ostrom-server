@@ -7,6 +7,7 @@ import run.ostrom.server.kernel.database.asBigint
 import run.ostrom.server.kernel.database.countWhere
 import run.ostrom.server.kernel.database.lockKeyUntilCommit
 import run.ostrom.server.kernel.database.rowLess
+import run.ostrom.server.kernel.database.write
 import run.ostrom.server.kernel.events.OrgEventDraft
 import run.ostrom.server.kernel.events.OrgEventPublisher
 import run.ostrom.server.kernel.events.OrgEventType
@@ -21,6 +22,7 @@ import run.ostrom.server.mcprelay.domain.HostedProcessRecord
 import run.ostrom.server.mcprelay.domain.McpAssignment
 import run.ostrom.server.mcprelay.domain.McpCall
 import run.ostrom.server.mcprelay.domain.McpCallCursor
+import run.ostrom.server.mcprelay.domain.McpOAuthGrant
 import run.ostrom.server.mcprelay.domain.McpOperation
 import run.ostrom.server.mcprelay.domain.McpOutcome
 import run.ostrom.server.mcprelay.domain.McpRelayRepository
@@ -64,8 +66,11 @@ import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.longLiteral
+import org.jetbrains.exposed.v1.core.notExists
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.plus
+import org.jetbrains.exposed.v1.core.statements.DeleteStatement
+import org.jetbrains.exposed.v1.core.statements.StatementBuilder
 import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.Query
@@ -119,6 +124,8 @@ class McpRelayRepositoryImpl(
             it[s.version] = server.version
             it[s.createdAt] = server.createdAt
             it[s.ownerMemberId] = owner
+            it[s.oauth] = server.oauth?.let(McpOAuthColumn::encode)
+            it[s.oauthClientSecretId] = server.oauth?.clientSecretId
         }.any()
     }
 
@@ -157,7 +164,16 @@ class McpRelayRepositoryImpl(
             val s = McpRelayServers
             val stdio = server.stdio
             val owned = s.ownerMemberId.isOrNull(server.ownerMemberId)
-            s.update({ (s.orgId eq server.orgId) and (s.id eq server.id) and owned }) {
+            val where = (s.orgId eq server.orgId) and (s.id eq server.id) and owned
+            val previousSecret = s.select(s.oauthClientSecretId).where { where }.forUpdate().firstOrNull()
+                ?.get(s.oauthClientSecretId)
+            // A new client secret makes a service account's cached token stale: the next operation fetches one with it.
+            val oauth = server.oauth
+            if (oauth?.grant == McpOAuthGrant.CLIENT_CREDENTIALS && oauth.clientSecretId != previousSecret) {
+                val t = McpRelayOAuthTokens
+                t.deleteWhere { (t.orgId eq server.orgId) and (t.serverId eq server.id) }
+            }
+            s.update({ where }) {
                 it[s.name] = server.name
                 it[s.transport] = server.transport.name
                 it[s.url] = server.url
@@ -167,6 +183,8 @@ class McpRelayRepositoryImpl(
                     if (stdio == null) null else json.encodeToString(StoredStdio.serializer(), stdio.toStored())
                 it[s.sharing] = server.sharing.name
                 it[s.version] = server.version
+                it[s.oauth] = server.oauth?.let(McpOAuthColumn::encode)
+                it[s.oauthClientSecretId] = server.oauth?.clientSecretId
             }
         }
         return if (updated == 1) server else null
@@ -183,7 +201,7 @@ class McpRelayRepositoryImpl(
     override suspend fun getServerByName(orgId: Uuid, name: String): McpServer? = database.inOrg(orgId) {
         val s = McpRelayServers
         val row = s.select(s.columns).where { (s.orgId eq orgId) and (s.name eq name) }.firstOrNull()
-        if (row == null) null else row.toServer()
+        row?.toServer()
     }
 
     override suspend fun listPersonalServers(orgId: Uuid, ownerMemberId: Uuid?, limit: Int): List<McpServer> =
@@ -193,7 +211,7 @@ class McpRelayRepositoryImpl(
             s.select(s.columns).where { (s.orgId eq orgId) and owner }
                 .orderBy(s.ownerMemberId to SortOrder.ASC, s.name to SortOrder.ASC)
                 .limit(limit)
-                .map { it.toServer() }
+                .mapNotNull { it.toServer() }
         }
 
     override suspend fun promoteServer(orgId: Uuid, id: Uuid, version: Int, limit: Int): McpServer? =
@@ -212,13 +230,15 @@ class McpRelayRepositoryImpl(
                 it[s.ownerMemberId] = null
                 it[s.version] = s.version + 1
             }.firstOrNull()
-            if (promoted == null) null else promoted.toServer()
+            // The owner's connection was theirs: the team's server starts without one, connected by an administrator.
+            if (promoted != null) forgetOAuth(orgId, id)
+            promoted?.toServer()
         }
 
     override suspend fun getServer(orgId: Uuid, id: Uuid): McpServer? = database.inOrg(orgId) {
         val s = McpRelayServers
         val row = s.select(s.columns).where { (s.orgId eq orgId) and (s.id eq id) }.firstOrNull()
-        if (row == null) null else row.toServer()
+        row?.toServer()
     }
 
     override suspend fun listServers(orgId: Uuid, limit: Int): List<McpServer> = database.inOrg(orgId) {
@@ -226,7 +246,7 @@ class McpRelayRepositoryImpl(
         s.select(s.columns).where { (s.orgId eq orgId) and s.ownerMemberId.isNull() }
             .orderBy(s.name to SortOrder.ASC)
             .limit(limit)
-            .map { it.toServer() }
+            .mapNotNull { it.toServer() }
     }
 
     override suspend fun putAssignment(assignment: McpAssignment) {
@@ -249,13 +269,18 @@ class McpRelayRepositoryImpl(
                 it[a.credentialSecretId] = assignment.credentialSecretId
                 it[a.assignedAt] = assignment.assignedAt
             }
+            forgetConnections(assignment.orgId, assignment.serverId, assignment.memberId)
         }
     }
 
     override suspend fun deleteAssignment(orgId: Uuid, serverId: Uuid, memberId: Uuid?): Boolean =
         database.inOrg(orgId) {
             val a = McpRelayAssignments
-            a.deleteWhere { (a.orgId eq orgId) and (a.serverId eq serverId) and a.memberId.isOrNull(memberId) }
+            val removed = a.deleteWhere {
+                (a.orgId eq orgId) and (a.serverId eq serverId) and a.memberId.isOrNull(memberId)
+            }
+            forgetConnections(orgId, serverId, memberId)
+            removed
         } == 1
 
     override suspend fun listAssignments(orgId: Uuid, serverId: Uuid): List<McpAssignment> = database.inOrg(orgId) {
@@ -275,7 +300,7 @@ class McpRelayRepositoryImpl(
                 .withDistinctOn(s.name)
                 .orderBy(s.name to SortOrder.ASC, a.memberId to SortOrder.ASC_NULLS_LAST)
                 .limit(limit)
-                .map { EffectiveServer(it.toServer(), it.toAssignment()) }
+                .mapNotNull { row -> row.toServer()?.let { EffectiveServer(it, row.toAssignment()) } }
         }
 
     override suspend fun effectiveServer(orgId: Uuid, memberId: Uuid, name: String): EffectiveServer? =
@@ -289,7 +314,7 @@ class McpRelayRepositoryImpl(
                 .orderBy(a.memberId to SortOrder.ASC_NULLS_LAST)
                 .limit(1)
                 .firstOrNull()
-            if (row == null) null else EffectiveServer(row.toServer(), row.toAssignment())
+            row?.toServer()?.let { EffectiveServer(it, row.toAssignment()) }
         }
 
     override suspend fun createPolicy(policy: ArgumentPolicy) {
@@ -467,7 +492,7 @@ class McpRelayRepositoryImpl(
     override suspend fun orgHostedAssignments(orgId: Uuid, limit: Int): List<EffectiveServer>? =
         database.inOrg(orgId) {
             val rows = orgHostedAssignmentsQuery(orgId, limit + 1)
-                .map { EffectiveServer(it.toServer(), it.toAssignment()) }
+                .mapNotNull { row -> row.toServer()?.let { EffectiveServer(it, row.toAssignment()) } }
             if (rows.size <= limit) rows else null
         }
 
@@ -580,9 +605,30 @@ class McpRelayRepositoryImpl(
         )
     }
 
-    private fun ResultRow.toServer(): McpServer {
+    /**
+     * Drops the OAuth tokens a change of the server's assignments left to no assignment: of [memberId], or of every
+     * member for the organization's row. Locally only: no authorization server is called inside the transaction, and a
+     * row of an earlier assignment is no assignment's connection anyway ([McpOAuthRepositoryImpl.claim]).
+     */
+    private fun JdbcTransaction.forgetConnections(orgId: Uuid, serverId: Uuid, memberId: Uuid?) {
+        write { unassignedConnections(orgId, serverId, memberId) }
+    }
+
+    /** Drops every OAuth connection, pending authorization and client of a server whose owner changed. */
+    private fun JdbcTransaction.forgetOAuth(orgId: Uuid, serverId: Uuid) {
+        val t = McpRelayOAuthTokens
+        val f = McpRelayOAuthFlows
+        val c = McpRelayOAuthClients
+        t.deleteWhere { (t.orgId eq orgId) and (t.serverId eq serverId) }
+        f.deleteWhere { (f.orgId eq orgId) and (f.serverId eq serverId) }
+        c.deleteWhere { (c.orgId eq orgId) and (c.serverId eq serverId) }
+    }
+
+    // A server whose OAuth settings this version cannot read (a grant added later) is withheld, never served without.
+    private fun ResultRow.toServer(): McpServer? {
         val s = McpRelayServers
         val stdio = this[s.stdio]
+        val oauth = this[s.oauth]?.let { McpOAuthColumn.decode(it, this[s.oauthClientSecretId]) ?: return null }
         return McpServer(
             id = this[s.id],
             orgId = this[s.orgId],
@@ -596,6 +642,7 @@ class McpRelayRepositoryImpl(
             version = this[s.version],
             createdAt = this[s.createdAt],
             ownerMemberId = this[s.ownerMemberId],
+            oauth = oauth,
         )
     }
 
@@ -723,4 +770,23 @@ internal fun mcpCallsPage(orgId: Uuid, before: McpCallCursor?, limit: Int, serve
         }
         .orderBy(c.startedAt to SortOrder.DESC, c.id to SortOrder.DESC)
         .limit(limit)
+}
+
+/** The OAuth connections of [serverId] no standing assignment was made under: of [memberId], or of every member. */
+internal fun StatementBuilder.unassignedConnections(orgId: Uuid, serverId: Uuid, memberId: Uuid?): DeleteStatement {
+    val t = McpRelayOAuthTokens
+    val a = McpRelayAssignments
+    val standing = a.select(a.serverId).where {
+        (a.orgId eq orgId) and (a.serverId eq serverId) and (a.assignedAt eq t.assignedAt) and
+            ((a.memberId eq t.subjectId) or a.memberId.isNull())
+    }
+    return t.deleteWhere {
+        listOfNotNull(
+            t.orgId eq orgId,
+            t.serverId eq serverId,
+            t.subjectId.isNotNull(),
+            memberId?.let { t.subjectId eq it },
+            notExists(standing),
+        ).compoundAnd()
+    }
 }

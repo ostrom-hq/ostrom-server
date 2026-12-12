@@ -104,7 +104,9 @@ class PersonalMcpServersUseCaseImpl(
         caller.requireAdmin()
         val server = repository.getServerByName(caller.orgId, name) ?: throw McpServerNotFoundException()
         if (!server.personal) return Promotion(server, null)
-        if (server.credentialSecretId != null || server.stdio?.secretEnv.orEmpty().isNotEmpty()) {
+        val secrets = listOfNotNull(server.credentialSecretId, server.oauth?.clientSecretId) +
+            server.stdio?.secretEnv.orEmpty().values
+        if (secrets.isNotEmpty()) {
             throw McpServerNotPromotedException("It uses its owner's personal secrets: they remove them first.")
         }
         // Changed, promoted or deleted since it was read: the administrator reads it again.

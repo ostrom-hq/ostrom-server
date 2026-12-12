@@ -5,17 +5,22 @@ import run.ostrom.server.kernel.audit.OrgAuditRecord
 import run.ostrom.server.kernel.audit.OrgAuditTrail
 import run.ostrom.server.kernel.auth.requirePrincipal
 import run.ostrom.server.mcprelay.domain.AssignMcpServerUseCase
+import run.ostrom.server.mcprelay.domain.CompleteMcpAuthorizationUseCase
+import run.ostrom.server.mcprelay.domain.ConnectMcpServerUseCase
 import run.ostrom.server.mcprelay.domain.CreateArgumentPolicyUseCase
 import run.ostrom.server.mcprelay.domain.CreateMcpServerUseCase
 import run.ostrom.server.mcprelay.domain.DeleteArgumentPolicyUseCase
 import run.ostrom.server.mcprelay.domain.DeleteMcpServerUseCase
+import run.ostrom.server.mcprelay.domain.DisconnectMcpServerUseCase
 import run.ostrom.server.mcprelay.domain.GetMcpSettingsUseCase
 import run.ostrom.server.mcprelay.domain.ListArgumentPoliciesUseCase
 import run.ostrom.server.mcprelay.domain.ListHostedProcessesUseCase
 import run.ostrom.server.mcprelay.domain.ListMcpAssignmentsUseCase
 import run.ostrom.server.mcprelay.domain.ListMcpCallsUseCase
+import run.ostrom.server.mcprelay.domain.ListMcpConnectionsUseCase
 import run.ostrom.server.mcprelay.domain.ListMcpServersUseCase
 import run.ostrom.server.mcprelay.domain.ListMemberServersUseCase
+import run.ostrom.server.mcprelay.domain.McpOAuthService
 import run.ostrom.server.mcprelay.domain.McpUsageUseCase
 import run.ostrom.server.mcprelay.domain.PersonalMcpServersUseCase
 import run.ostrom.server.mcprelay.domain.PutMcpSettingsUseCase
@@ -76,6 +81,14 @@ class McpApi {
             @Resource("promote")
             class Promote(val parent: Name)
 
+            /**
+             * `…/connection`: the caller's OAuth connection to it (`mcp.oauth.v1`): `POST` connects, `DELETE`
+             * disconnects.
+             */
+            @Serializable
+            @Resource("connection")
+            class Connection(val parent: Name)
+
             /** `…/policies`: argument policies. */
             @Serializable
             @Resource("policies")
@@ -90,6 +103,39 @@ class McpApi {
                 class PolicyId(val parent: Policies, val policyId: String)
             }
         }
+    }
+
+    /** `/api/v1/mcp/connections`: the caller's OAuth servers and, for an administrator, the shared ones. */
+    @Serializable
+    @Resource("connections")
+    class Connections(val parent: McpApi = McpApi())
+
+    /** `/api/v1/mcp/oauth`: the public side of the OAuth flows (docs/mcp-oauth.md). */
+    @Serializable
+    @Resource("oauth")
+    class OAuth(val parent: McpApi = McpApi()) {
+        /**
+         * `/api/v1/mcp/oauth/callback`: the authorization server's redirect back (RFC 6749 4.1.2, RFC 9207).
+         *
+         * @property state The flow's `state`.
+         * @property code The authorization code.
+         * @property iss The authorization server's issuer.
+         * @property error The authorization server's refusal.
+         */
+        @Serializable
+        @Resource("callback")
+        class Callback(
+            val parent: OAuth = OAuth(),
+            val state: String? = null,
+            val code: String? = null,
+            val iss: String? = null,
+            val error: String? = null,
+        )
+
+        /** `/api/v1/mcp/oauth/client.json`: Ostrom's client ID metadata document. */
+        @Serializable
+        @Resource("client.json")
+        class ClientMetadata(val parent: OAuth = OAuth())
     }
 
     /** `/api/v1/mcp/settings`: the tool name prefix agents see. */
@@ -186,6 +232,10 @@ data class StdioSpecDto(
  * @property state A stdio server's process in a member's list, as the minute sweep last recorded it.
  * @property failure That process's last failure not yet followed by a successful start, in a member's list.
  * @property owner The member a personal server belongs to; absent for a team server, and ignored in a request.
+ * @property oauth OAuth instead of a credential (`mcp.oauth.v1`), for an HTTPS server.
+ * @property authorization An OAuth server's connection state, in a member's list.
+ * @property authorizeUrl The console page where it is connected, in a member's list.
+ * @property connection A shared OAuth server's connection state, in an administrator's list.
  */
 @Serializable
 data class McpServerDto(
@@ -205,7 +255,84 @@ data class McpServerDto(
     val state: String? = null,
     val failure: String? = null,
     val owner: String? = null,
+    val oauth: McpOAuthDto? = null,
+    val authorization: String? = null,
+    val authorizeUrl: String? = null,
+    val connection: String? = null,
 )
+
+/**
+ * How an HTTPS server obtains OAuth tokens (contract `McpOAuthSettings`).
+ *
+ * @property grant `authorization_code` or `client_credentials`.
+ * @property clientId A client registered with the authorization server.
+ * @property clientSecret The name of the secret holding that client's secret, never its value.
+ * @property scope The scopes to request.
+ * @property tokenEndpoint `client_credentials` only: the token URL of a server without metadata.
+ * @property clientAuth `client_secret_basic`, `client_secret_post` or `none`.
+ */
+@Serializable
+data class McpOAuthDto(
+    val grant: String,
+    val clientId: String? = null,
+    val clientSecret: String? = null,
+    val scope: String? = null,
+    val tokenEndpoint: String? = null,
+    val clientAuth: String? = null,
+)
+
+/**
+ * One OAuth server of the caller's connections page.
+ *
+ * @property server The server's name.
+ * @property grant `authorization_code` or `client_credentials`.
+ * @property account Whose account it signs in with: `member` (the caller's), `shared` (the team's) or `service` (a
+ *   service account, the client credentials grant).
+ * @property personal Whether it is the caller's own server.
+ * @property manageable Whether the caller connects it; otherwise an administrator does.
+ * @property assigned Whether the caller reaches it; an administrator also sees the shared servers they do not.
+ * @property state `connected`, `needs_authorization`, `expired` or `failed`.
+ * @property scope The scopes granted.
+ * @property requiredScope The scopes an operation asked for since, requested at the next connection.
+ * @property expiresAt When the access token expires.
+ * @property connectedAt When it was connected.
+ * @property failure Why it ended: an OAuth error code, never a description.
+ */
+@Serializable
+data class McpConnectionDto(
+    val server: String,
+    val grant: String,
+    val account: String,
+    val personal: Boolean,
+    val manageable: Boolean,
+    val assigned: Boolean,
+    val state: String,
+    val scope: String? = null,
+    val requiredScope: String? = null,
+    val expiresAt: String? = null,
+    val connectedAt: String? = null,
+    val failure: String? = null,
+)
+
+/**
+ * The caller's connections page.
+ *
+ * @property items The servers, the caller's first, by name.
+ * @property redirectUri Ostrom's redirect URI, to register with an authorization server that needs a client ID.
+ */
+@Serializable
+data class McpConnectionsPage(val items: List<McpConnectionDto>, val redirectUri: String)
+
+/**
+ * A connection's start.
+ *
+ * @property status `redirect` (continue at [authorizationUrl] to sign in) or `connected` (a service account's token
+ *   was fetched).
+ * @property authorizationUrl Where the browser signs in; never logged.
+ * @property host That page's host, to show before leaving the console.
+ */
+@Serializable
+data class McpConnectStartDto(val status: String, val authorizationUrl: String? = null, val host: String? = null)
 
 /**
  * A page of servers.
@@ -233,6 +360,7 @@ data class McpAssignmentRequest(val tools: List<String>? = null, val credentialS
  * @property tools The allowed tools, absent for every tool.
  * @property credentialSecret The member's credential secret.
  * @property assignedAt When.
+ * @property connection The member's OAuth connection state, for a per-member OAuth server.
  */
 @Serializable
 data class McpAssignmentResponse(
@@ -241,6 +369,7 @@ data class McpAssignmentResponse(
     val tools: List<String>? = null,
     val credentialSecret: String? = null,
     val assignedAt: String,
+    val connection: String? = null,
 )
 
 /**
@@ -437,6 +566,11 @@ data class McpRelayRoutesDependencies(
     val relay: RelayMcpMessageUseCase,
     val directory: SecretDirectoryUseCase,
     val audit: OrgAuditTrail,
+    val oauth: McpOAuthService,
+    val listConnections: ListMcpConnectionsUseCase,
+    val connect: ConnectMcpServerUseCase,
+    val disconnect: DisconnectMcpServerUseCase,
+    val completeAuthorization: CompleteMcpAuthorizationUseCase,
 ) {
     /**
      * Writes a change of an MCP server's governance (the server, its assignments, its policies) to the organization's

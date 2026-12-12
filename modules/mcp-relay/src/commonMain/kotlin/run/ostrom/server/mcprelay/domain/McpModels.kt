@@ -62,6 +62,8 @@ data class StdioSpec(
  * @property createdAt Creation time; also the npm/PyPI cut-off date of a stdio package.
  * @property ownerMemberId The member a personal server belongs to (TeamCode #269), relayed to them alone; null for a
  *   team server.
+ * @property oauth How an HTTPS server that asks for an OAuth sign-in obtains its tokens (docs/mcp-oauth.md), instead of
+ *   a credential; null for a server without OAuth.
  */
 data class McpServer(
     val id: Uuid,
@@ -76,6 +78,7 @@ data class McpServer(
     val version: Int,
     val createdAt: Instant,
     val ownerMemberId: Uuid? = null,
+    val oauth: McpOAuthSettings? = null,
 ) {
     /** Whether it is a member's own server. */
     val personal: Boolean get() = ownerMemberId != null

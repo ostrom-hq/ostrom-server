@@ -18,6 +18,8 @@ import run.ostrom.server.mcprelay.domain.ListMcpCallsUseCaseImpl
 import run.ostrom.server.mcprelay.domain.ListMcpServersUseCaseImpl
 import run.ostrom.server.mcprelay.domain.McpCall
 import run.ostrom.server.mcprelay.domain.McpHostDisabledException
+import run.ostrom.server.mcprelay.domain.McpOAuthGrant
+import run.ostrom.server.mcprelay.domain.McpOAuthSettings
 import run.ostrom.server.mcprelay.domain.McpOperation
 import run.ostrom.server.mcprelay.domain.McpOutcome
 import run.ostrom.server.mcprelay.domain.McpRelayRepository
@@ -170,6 +172,45 @@ class McpAdminUseCasesTest {
         val perMember = http.copy(sharing = McpSharing.PER_MEMBER, credentialSecretId = secret)
         assertFailsWith<InvalidMcpServerException> { create(Relay.adminA, perMember) }
         assertEquals("grafana", create(Relay.adminA, http.copy(credentialSecretId = secret)).name)
+    }
+
+    @Test
+    fun theOAuthSetupAndSharingOfAServerNeverChangeButItsClientSecretMay() {
+        val settings = McpOAuthSettings(McpOAuthGrant.AUTHORIZATION_CODE, "client", Uuid.random())
+        val current = Relay.server("crm", sharing = McpSharing.PER_MEMBER).copy(oauth = settings)
+        val administration = administration()
+        administration.requireSameEndpoint(current, current.copy(oauth = settings.copy(clientSecretId = Uuid.random())))
+        val plain = Relay.server("plain")
+        administration.requireSameEndpoint(plain, plain.copy(sharing = McpSharing.PER_MEMBER))
+        for (changed in listOf(
+            current.copy(oauth = settings.copy(scope = "other")),
+            current.copy(oauth = null),
+            current.copy(sharing = McpSharing.SHARED),
+            plain.copy(oauth = settings),
+        )) {
+            val base = if (changed.name == "plain") plain else current
+            val refused = assertFailsWith<InvalidMcpServerException>("$changed") {
+                administration.requireSameEndpoint(base, changed)
+            }
+            assertTrue("cannot change" in refused.message.orEmpty())
+        }
+    }
+
+    @Test
+    fun anOAuthServerTakesNoMemberCredential() = runTest {
+        val assign = AssignMcpServerUseCaseImpl(repository, reveal, clock)
+        val crm = Relay.server("crm", sharing = McpSharing.PER_MEMBER)
+            .copy(oauth = McpOAuthSettings(McpOAuthGrant.AUTHORIZATION_CODE))
+        repository.servers += crm
+        val own = Uuid.random()
+        reveal.values[own] = "own"
+        val refused = assertFailsWith<InvalidMcpServerException> {
+            assign(Relay.adminA, crm.id, Relay.memberA.memberId, ToolPolicy.ALL, own)
+        }
+        assertTrue("connects their own account" in refused.message.orEmpty())
+        assertEquals(
+            null, assign(Relay.adminA, crm.id, Relay.memberA.memberId, ToolPolicy.ALL, null).credentialSecretId,
+        )
     }
 
     @Test

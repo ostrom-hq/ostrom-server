@@ -2,11 +2,17 @@
 package run.ostrom.server.mcprelay.infrastructure
 
 import run.ostrom.server.kernel.logging.Logger
+import run.ostrom.server.mcprelay.domain.McpBearerChallenge
+import run.ostrom.server.mcprelay.domain.McpOAuthBinding
 import run.ostrom.server.mcprelay.domain.McpOutcome
 import run.ostrom.server.mcprelay.domain.McpUpstream
 import run.ostrom.server.mcprelay.domain.RelayMcpMessageUseCaseImpl
 import run.ostrom.server.mcprelay.domain.UpstreamResult
 import run.ostrom.server.mcprelay.domain.UpstreamTarget
+import run.ostrom.server.mcprelay.domain.McpUpstreamTokenException
+import run.ostrom.server.mcprelay.domain.McpUpstreamTokens
+import run.ostrom.server.mcprelay.domain.scrubbed
+import run.ostrom.server.secrets.domain.SecretScrubber
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
 import io.ktor.client.request.header
@@ -16,6 +22,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readRemaining
@@ -47,15 +54,19 @@ import kotlin.time.Duration.Companion.seconds
  * @param maxResponseBytes The largest answer read.
  * @param logger Where a server that cannot be reached is logged (its org, server and the failure's class, never a
  *   message); null logs nothing.
+ * @param tokens The token source of OAuth servers (docs/mcp-oauth.md): the access token comes from it at each
+ *   operation, and on a `401` the operation is retried once with a refreshed one. Without it, an OAuth server is
+ *   refused.
  */
 class HttpMcpUpstream(
     private val client: HttpClient,
     private val guard: UpstreamAddressGuard,
     private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
     private val logger: Logger? = null,
+    private val tokens: McpUpstreamTokens? = null,
 ) : McpUpstream {
     override suspend fun listTools(target: UpstreamTarget, deadline: Duration): UpstreamResult<List<JsonObject>> =
-        session(target, deadline) { session ->
+        session(target, deadline, { tools, used -> tools.map { it.scrubbed(used) as JsonObject } }) { session ->
             val tools = mutableListOf<JsonObject>()
             var cursor: String? = null
             var bytes = 0L
@@ -83,7 +94,11 @@ class HttpMcpUpstream(
         tool: String,
         arguments: JsonObject,
         deadline: Duration,
-    ): UpstreamResult<JsonObject> = session(target, deadline) { session ->
+    ): UpstreamResult<JsonObject> = session(
+        target,
+        deadline,
+        { value, used -> value.scrubbed(used) as JsonObject },
+    ) { session ->
         val params = buildJsonObject {
             put("name", tool)
             put("arguments", arguments)
@@ -98,43 +113,99 @@ class HttpMcpUpstream(
         }
     }
 
+    @Suppress("ReturnCount") // No address, no OAuth, or no token source: each its own answer.
     private suspend fun <T> session(
         target: UpstreamTarget,
         deadline: Duration,
+        scrub: (T, List<String>) -> T,
         block: suspend (Session) -> UpstreamResult<T>,
     ): UpstreamResult<T> {
         val url = target.server.url?.takeIf { guard.allows(it) }
             ?: return UpstreamResult.Failure(McpOutcome.UPSTREAM_ERROR, "The MCP server's address is not allowed.")
-        val session = Session(url, target)
-        return try {
+        val binding = target.oauth ?: return attempt(Session(url, target, null), target, deadline, block)
+        val source = tokens ?: return UpstreamResult.Failure(
+            McpOutcome.UPSTREAM_ERROR,
+            "This MCP server uses OAuth, which this relay is not set up for.",
+        )
+        // Every token this operation used is scrubbed from what it returns, the refused one included.
+        val used = mutableListOf<String>()
+        val result = try {
             withTimeoutOrNull(deadline) {
-                when (val initialized = session.request("initialize", INITIALIZE_PARAMS)) {
-                    is Reply.Result -> {
-                        val version = (initialized.value["protocolVersion"] as? JsonPrimitive)?.content
-                        if (version == null || version !in RelayMcpMessageUseCaseImpl.PROTOCOL_VERSIONS) {
-                            return@withTimeoutOrNull UpstreamResult.Failure(
-                                McpOutcome.UPSTREAM_ERROR,
-                                "The MCP server speaks an unsupported protocol version.",
-                            )
-                        }
-                        session.protocolVersion = version
-                        session.notify("notifications/initialized")
-                        block(session)
-                    }
-                    is Reply.Error -> UpstreamResult.Failure(
-                        McpOutcome.UPSTREAM_ERROR,
-                        "The MCP server refused to initialize: ${initialized.message}",
-                    )
-                    is Reply.Refused -> initialized.failure
-                }
-            } ?: UpstreamResult.Failure(McpOutcome.TIMEOUT, "The MCP server did not answer in time.")
+                authorized(binding, source, used) { attempt(Session(url, target, it), target, deadline, block) }
+            }
+                ?: UpstreamResult.Failure(McpOutcome.TIMEOUT, "The MCP server did not answer in time.")
         } catch (error: CancellationException) {
             throw error
-        } catch (error: Exception) {
-            unreachable(target, error)
-        } finally {
-            session.close()
+        } catch (error: McpUpstreamTokenException) {
+            UpstreamResult.Failure(McpOutcome.UPSTREAM_ERROR, error.message, error.authorizationRequired)
         }
+        return when (result) {
+            is UpstreamResult.Ok -> UpstreamResult.Ok(scrub(result.value, used), result.bytes)
+            is UpstreamResult.Failure -> result.copy(message = SecretScrubber.scrub(result.message, used))
+        }
+    }
+
+    /**
+     * Runs [operation] with the binding's current token; on a refusal, asks the token source, which returns a refreshed
+     * token to retry with once (a `401` means the upstream ran nothing, so even a tool call is safe to replay) or
+     * throws.
+     */
+    private suspend fun <T> authorized(
+        binding: McpOAuthBinding,
+        source: McpUpstreamTokens,
+        used: MutableList<String>,
+        operation: suspend (String) -> UpstreamResult<T>,
+    ): UpstreamResult<T> {
+        var token = source.token(binding).also(used::add)
+        var retried = false
+        while (true) {
+            try {
+                return operation(token)
+            } catch (refused: Challenged) {
+                token = source.rejected(binding, token, refused.challenge, retried).also(used::add)
+                retried = true
+            }
+        }
+    }
+
+    /** The upstream refused an OAuth token: the token source decides whether to retry. */
+    private class Challenged(val challenge: McpBearerChallenge) : Exception("challenged")
+
+    private suspend fun <T> attempt(
+        session: Session,
+        target: UpstreamTarget,
+        deadline: Duration,
+        block: suspend (Session) -> UpstreamResult<T>,
+    ): UpstreamResult<T> = try {
+        withTimeoutOrNull(deadline) {
+            when (val initialized = session.request("initialize", INITIALIZE_PARAMS)) {
+                is Reply.Result -> {
+                    val version = (initialized.value["protocolVersion"] as? JsonPrimitive)?.content
+                    if (version == null || version !in RelayMcpMessageUseCaseImpl.PROTOCOL_VERSIONS) {
+                        return@withTimeoutOrNull UpstreamResult.Failure(
+                            McpOutcome.UPSTREAM_ERROR,
+                            "The MCP server speaks an unsupported protocol version.",
+                        )
+                    }
+                    session.protocolVersion = version
+                    session.notify("notifications/initialized")
+                    block(session)
+                }
+                is Reply.Error -> UpstreamResult.Failure(
+                    McpOutcome.UPSTREAM_ERROR,
+                    "The MCP server refused to initialize: ${initialized.message}",
+                )
+                is Reply.Refused -> initialized.failure
+            }
+        } ?: UpstreamResult.Failure(McpOutcome.TIMEOUT, "The MCP server did not answer in time.")
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Challenged) {
+        throw error
+    } catch (error: Exception) {
+        unreachable(target, error)
+    } finally {
+        session.close()
     }
 
     // TeamCode's "The MCP server could not be reached.", with a TLS failure named apart: an untrusted or expired
@@ -160,7 +231,11 @@ class HttpMcpUpstream(
         data class Refused(val failure: UpstreamResult.Failure) : Reply
     }
 
-    private inner class Session(private val url: String, private val target: UpstreamTarget) {
+    private inner class Session(
+        private val url: String,
+        private val target: UpstreamTarget,
+        private val token: String?,
+    ) {
         var protocolVersion: String? = null
         private var sessionId: String? = null
         private var nextId = 1
@@ -174,6 +249,11 @@ class HttpMcpUpstream(
                 put("params", params)
             }
             return post(body) { response ->
+                val status = response.status
+                if (token != null && (status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden)) {
+                    val headers = response.headers.getAll(HttpHeaders.WWWAuthenticate).orEmpty()
+                    throw Challenged(BearerChallenges.parse(status.value, headers))
+                }
                 if (!response.status.isSuccess()) {
                     return@post Reply.Refused(
                         UpstreamResult.Failure(
@@ -250,6 +330,8 @@ class HttpMcpUpstream(
         }.execute { read(it) }
 
         private fun credential(builder: io.ktor.client.request.HttpRequestBuilder) {
+            // An OAuth token always goes in `Authorization: Bearer`, as the specification requires.
+            token?.let { return builder.header(HttpHeaders.Authorization, "Bearer $it") }
             val secret = target.credential ?: return
             val value = secret.reveal()
             val name = target.server.credentialHeader

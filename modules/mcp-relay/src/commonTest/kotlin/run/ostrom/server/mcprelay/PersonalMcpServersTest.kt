@@ -8,6 +8,8 @@ import run.ostrom.server.mcprelay.domain.DeleteArgumentPolicyUseCaseImpl
 import run.ostrom.server.mcprelay.domain.InvalidMcpServerException
 import run.ostrom.server.mcprelay.domain.ListMcpServersUseCaseImpl
 import run.ostrom.server.mcprelay.domain.McpHostedNotAllowedException
+import run.ostrom.server.mcprelay.domain.McpOAuthGrant
+import run.ostrom.server.mcprelay.domain.McpOAuthSettings
 import run.ostrom.server.mcprelay.domain.McpRelayRepository
 import run.ostrom.server.mcprelay.domain.McpServer
 import run.ostrom.server.mcprelay.domain.McpServerAdministration
@@ -176,6 +178,14 @@ class PersonalMcpServersTest {
             stdio = StdioSpec(StdioLauncher.NPM, "db-mcp@1.0.0"),
         )
         assertNull(personal().promote(Relay.adminA, "plain").server.ownerMemberId)
+        val signIn = McpOAuthSettings(McpOAuthGrant.AUTHORIZATION_CODE, "client")
+        repository.servers += Relay.server("signin").copy(ownerMemberId = Relay.memberA.memberId, oauth = signIn)
+        assertNull(
+            personal().promote(Relay.adminA, "signin").server.ownerMemberId, "A sign-in without secret is promoted",
+        )
+        val keyed = signIn.copy(clientSecretId = secret)
+        repository.servers += Relay.server("client").copy(ownerMemberId = Relay.memberA.memberId, oauth = keyed)
+        assertFailsWith<McpServerNotPromotedException> { personal().promote(Relay.adminA, "client") }
     }
 
     @Test
