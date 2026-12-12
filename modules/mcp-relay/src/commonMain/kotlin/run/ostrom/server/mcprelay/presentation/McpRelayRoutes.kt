@@ -66,7 +66,9 @@ fun Route.mcpRelayRoutes(dependencies: McpRelayRoutesDependencies) {
         policyRoutes(dependencies)
         journalRoutes(dependencies)
         hostedRoutes(dependencies)
+        connectionRoutes(dependencies)
     }
+    oauthPublicRoutes(dependencies)
     // A relayed call lasts as long as the upstream server takes: a held call, counted apart from the server's other
     // calls from before authentication on, so that a slow server plugged in by a member never takes their places
     // (P1 memory).
@@ -85,7 +87,8 @@ private fun Route.serverRoutes(dependencies: McpRelayRoutesDependencies) = with(
         } else {
             val servers = if (params.personal) personal.review(caller) else listServers(caller)
             val names = directory.namesById(caller.orgId, servers.flatMap { it.secretIds() })
-            call.respond(McpServersPage(servers.map { it.toDto(names) }))
+            val connections = oauth.serverStates(caller.orgId, servers)
+            call.respond(McpServersPage(servers.map { it.toDto(names, connections[it.id]) }))
         }
     }
     post<McpApi.Servers> {
@@ -127,9 +130,14 @@ private fun Route.serverRoutes(dependencies: McpRelayRoutesDependencies) = with(
 private fun Route.assignmentRoutes(dependencies: McpRelayRoutesDependencies) = with(dependencies) {
     get<McpApi.Servers.Name.Assignments> { params ->
         val caller = call.requireCaller(callers, RelayScopes.MCP_READ)
-        val assignments = listAssignments(caller, serverId(caller, params.parent.name))
+        val server = listServers.find(caller, params.parent.name) ?: throw McpServerNotFoundException()
+        val assignments = listAssignments(caller, server.id)
         val names = directory.namesById(caller.orgId, assignments.mapNotNull { it.credentialSecretId })
-        val items = assignments.map { it.toResponse(params.parent.name, it.credentialSecretId?.let(names::get)) }
+        val connections = oauth.assignmentStates(server, assignments)
+        val items = assignments.map {
+            val credential = it.credentialSecretId?.let(names::get)
+            it.toResponse(params.parent.name, credential, it.memberId?.let(connections::get))
+        }
         call.respond(McpAssignmentsPage(items))
     }
     put<McpApi.Servers.Name.Assignments.Member> { params ->

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 package run.ostrom.server.mcprelay
 
+import run.ostrom.server.kernel.audit.DiscardingOrgAuditTrail
+import run.ostrom.server.kernel.audit.OrgAuditTrail
 import run.ostrom.server.kernel.config.ConfigSource
 import run.ostrom.server.kernel.config.InvalidConfigException
 import run.ostrom.server.kernel.config.MapConfigSource
-import run.ostrom.server.kernel.logging.LogLevel
 import run.ostrom.server.kernel.events.DiscardingOrgEventPublisher
 import run.ostrom.server.kernel.events.OrgEventPublisher
+import run.ostrom.server.kernel.logging.LogLevel
 import run.ostrom.server.kernel.logging.Logger
 import run.ostrom.server.mcprelay.domain.ApprovalRequester
 import run.ostrom.server.mcprelay.domain.HostedAssignment
 import run.ostrom.server.mcprelay.domain.ListMemberServersUseCase
 import run.ostrom.server.mcprelay.domain.McpCallSlotRepository
 import run.ostrom.server.mcprelay.domain.McpHostAvailability
+import run.ostrom.server.mcprelay.domain.McpOAuthRepository
 import run.ostrom.server.mcprelay.domain.McpRelayRepository
 import run.ostrom.server.mcprelay.domain.McpSharing
 import run.ostrom.server.mcprelay.domain.McpUpstream
@@ -119,6 +122,9 @@ class McpRelayModuleRegistrationTest {
                     single<McpRelayRepository> { InMemoryRelayRepository() }
                     single<McpCallSlotRepository> { InMemoryMcpSlots(TestClock()) }
                     single<RevealSecretsUseCase> { FakeReveal() }
+                    single<McpOAuthRepository> { ScriptedOAuthStore() }
+                    single<OrgAuditTrail> { DiscardingOrgAuditTrail() }
+                    single<Logger> { SilentLogger }
                     single(McpRelayModule.HTTP_CLIENT) { HttpClient(MockEngine { respond("") }) }
                 },
             )
@@ -198,6 +204,9 @@ class McpRelayModuleRegistrationTest {
                     single<OrgEventPublisher> { DiscardingOrgEventPublisher() }
                     single<Clock> { TestClock() }
                     single<Logger> { logger }
+                    single<RevealSecretsUseCase> { FakeReveal() }
+                    single<McpOAuthRepository> { ScriptedOAuthStore() }
+                    single<OrgAuditTrail> { DiscardingOrgAuditTrail() }
                     single(McpRelayModule.HTTP_CLIENT) {
                         // On the test's scheduler, so each minute's call is answered before the next one.
                         val engine = MockEngineConfig().apply {
@@ -235,4 +244,11 @@ class McpRelayModuleRegistrationTest {
         )
         with.close()
     }
+}
+
+/** A logger that drops every line. */
+private object SilentLogger : Logger {
+    override fun log(level: LogLevel, message: String, fields: Map<String, Any?>, error: Throwable?) = Unit
+
+    override fun with(fields: Map<String, Any?>): Logger = this
 }

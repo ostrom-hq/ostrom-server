@@ -17,6 +17,10 @@ import run.ostrom.server.kernel.network.outboundHttpClient
 import run.ostrom.server.mcprelay.domain.ApprovalRequester
 import run.ostrom.server.mcprelay.domain.AssignMcpServerUseCase
 import run.ostrom.server.mcprelay.domain.AssignMcpServerUseCaseImpl
+import run.ostrom.server.mcprelay.domain.CompleteMcpAuthorizationUseCase
+import run.ostrom.server.mcprelay.domain.CompleteMcpAuthorizationUseCaseImpl
+import run.ostrom.server.mcprelay.domain.ConnectMcpServerUseCase
+import run.ostrom.server.mcprelay.domain.ConnectMcpServerUseCaseImpl
 import run.ostrom.server.mcprelay.domain.CreateArgumentPolicyUseCase
 import run.ostrom.server.mcprelay.domain.CreateArgumentPolicyUseCaseImpl
 import run.ostrom.server.mcprelay.domain.CreateMcpServerUseCase
@@ -25,6 +29,8 @@ import run.ostrom.server.mcprelay.domain.DeleteArgumentPolicyUseCase
 import run.ostrom.server.mcprelay.domain.DeleteArgumentPolicyUseCaseImpl
 import run.ostrom.server.mcprelay.domain.DeleteMcpServerUseCase
 import run.ostrom.server.mcprelay.domain.DeleteMcpServerUseCaseImpl
+import run.ostrom.server.mcprelay.domain.DisconnectMcpServerUseCase
+import run.ostrom.server.mcprelay.domain.DisconnectMcpServerUseCaseImpl
 import run.ostrom.server.mcprelay.domain.GetMcpSettingsUseCase
 import run.ostrom.server.mcprelay.domain.GetMcpSettingsUseCaseImpl
 import run.ostrom.server.mcprelay.domain.HostedProcessAdministration
@@ -37,6 +43,8 @@ import run.ostrom.server.mcprelay.domain.ListMcpAssignmentsUseCase
 import run.ostrom.server.mcprelay.domain.ListMcpAssignmentsUseCaseImpl
 import run.ostrom.server.mcprelay.domain.ListMcpCallsUseCase
 import run.ostrom.server.mcprelay.domain.ListMcpCallsUseCaseImpl
+import run.ostrom.server.mcprelay.domain.ListMcpConnectionsUseCase
+import run.ostrom.server.mcprelay.domain.ListMcpConnectionsUseCaseImpl
 import run.ostrom.server.mcprelay.domain.ListMcpServersUseCase
 import run.ostrom.server.mcprelay.domain.ListMcpServersUseCaseImpl
 import run.ostrom.server.mcprelay.domain.ListMemberServersUseCase
@@ -45,6 +53,11 @@ import run.ostrom.server.mcprelay.domain.McpCallLimiter
 import run.ostrom.server.mcprelay.domain.McpCallSlotRepository
 import run.ostrom.server.mcprelay.domain.McpHostAvailability
 import run.ostrom.server.mcprelay.domain.McpLimits
+import run.ostrom.server.mcprelay.domain.McpOAuthAuditJournal
+import run.ostrom.server.mcprelay.domain.McpOAuthPort
+import run.ostrom.server.mcprelay.domain.McpOAuthRepository
+import run.ostrom.server.mcprelay.domain.McpOAuthService
+import run.ostrom.server.mcprelay.domain.McpOAuthUrls
 import run.ostrom.server.mcprelay.domain.McpRelayRepository
 import run.ostrom.server.mcprelay.domain.McpServerAdministration
 import run.ostrom.server.mcprelay.domain.PersonalMcpServersUseCase
@@ -67,9 +80,11 @@ import run.ostrom.server.mcprelay.domain.UpdateMcpServerUseCase
 import run.ostrom.server.mcprelay.domain.UpdateMcpServerUseCaseImpl
 import run.ostrom.server.mcprelay.infrastructure.HostMcpUpstream
 import run.ostrom.server.mcprelay.infrastructure.HostUnreachableNoticeImpl
+import run.ostrom.server.mcprelay.infrastructure.HttpMcpOAuth
 import run.ostrom.server.mcprelay.infrastructure.HttpMcpUpstream
 import run.ostrom.server.mcprelay.infrastructure.McpCallSlotRepositoryImpl
 import run.ostrom.server.mcprelay.infrastructure.McpHostConfig
+import run.ostrom.server.mcprelay.infrastructure.McpOAuthRepositoryImpl
 import run.ostrom.server.mcprelay.infrastructure.McpRelayMigrations
 import run.ostrom.server.mcprelay.infrastructure.McpRelayRepositoryImpl
 import run.ostrom.server.mcprelay.infrastructure.TransportMcpUpstream
@@ -179,6 +194,33 @@ object McpRelayModule : ServerModule {
             outboundHttpClient(allowPrivate = get<McpRelayConfig>().allowPrivateUpstreams)
         } onClose { it?.close() }
         single<McpRelayRepository> { McpRelayRepositoryImpl(get(), get()) }
+        // OAuth with upstream servers (docs/mcp-oauth.md): the callback derives from the public URL, no other setting.
+        single { oauthUrls(get()) }
+        single<McpOAuthRepository> { McpOAuthRepositoryImpl(get(), get(), get()) }
+        single<McpOAuthPort> {
+            val config = get<McpRelayConfig>()
+            HttpMcpOAuth(get<HttpClient>(UPSTREAM_CLIENT), UpstreamAddressGuard(config.allowPrivateUpstreams), get())
+        }
+        single {
+            val logger = get<Logger>()
+            McpOAuthService(
+                store = get(),
+                relay = get(),
+                port = get(),
+                revealSecrets = get(),
+                journal = McpOAuthAuditJournal(get()),
+                urls = get(),
+                clock = get(),
+                // One line per refresh or fetch: the server and the outcome, never a token or an answer.
+                log = { binding, outcome ->
+                    logger.info("mcp oauth token", mapOf("server" to binding.serverName, "outcome" to outcome))
+                },
+            )
+        }
+        single<ListMcpConnectionsUseCase> { ListMcpConnectionsUseCaseImpl(get()) }
+        single<ConnectMcpServerUseCase> { ConnectMcpServerUseCaseImpl(get()) }
+        single<DisconnectMcpServerUseCase> { DisconnectMcpServerUseCaseImpl(get()) }
+        single<CompleteMcpAuthorizationUseCase> { CompleteMcpAuthorizationUseCaseImpl(get()) }
         single { HostedRuntime(get<McpRelayConfig>().host?.let { HostMcpUpstream(get<HttpClient>(HTTP_CLIENT), it) }) }
         // The member listings' warm-ups, outside their requests; cancelled with the server.
         single(WARMUP_SCOPE) { CoroutineScope(SupervisorJob()) } onClose { it?.cancel() }
@@ -189,6 +231,7 @@ object McpRelayModule : ServerModule {
                     get<HttpClient>(UPSTREAM_CLIENT),
                     UpstreamAddressGuard(config.allowPrivateUpstreams),
                     logger = getOrNull(),
+                    tokens = get<McpOAuthService>(),
                 ),
                 host = get<HostedRuntime>().host,
             )
@@ -215,6 +258,7 @@ object McpRelayModule : ServerModule {
             ListMemberServersUseCaseImpl(
                 get(),
                 get<HostedRuntime>().host?.let { HostedWarmup(get(), it, get(WARMUP_SCOPE), get()) },
+                get<McpOAuthService>(),
             )
         }
         single {
@@ -243,6 +287,7 @@ object McpRelayModule : ServerModule {
                 getOrNull<CallerResolver>() ?: OrgPrincipalCallerResolver(get()),
                 get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
                 get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
+                get(), get(), get(), get(), get(),
             )
         }
     }
@@ -257,8 +302,21 @@ object McpRelayModule : ServerModule {
         route.mcpRelayRoutes(koin.get())
     }
 
-    /** The MCP relay, and the members' own servers. */
-    override suspend fun features(koin: Koin): Set<String> = setOf(ServerFeatures.MCP, ServerFeatures.MCP_PERSONAL)
+    /** The MCP relay, the members' own servers, and OAuth with upstream servers. */
+    override suspend fun features(koin: Koin): Set<String> =
+        setOf(ServerFeatures.MCP, ServerFeatures.MCP_PERSONAL, MCP_OAUTH_FEATURE)
+
+    /**
+     * `mcp.oauth.v1` (ostrom-core's `ServerFeatures.MCP_OAUTH`, named here until the server pins the core version that
+     * declares it).
+     */
+    const val MCP_OAUTH_FEATURE: String = "mcp.oauth.v1"
+
+    /** The relay's OAuth addresses: `OSTROM_PUBLIC_URL` and `OSTROM_CONSOLE_URL`, as the other modules read them. */
+    internal fun oauthUrls(source: ConfigSource): McpOAuthUrls = McpOAuthUrls(
+        publicUrl = (source["OSTROM_PUBLIC_URL"] ?: "http://localhost:8080").trim().trimEnd('/'),
+        consoleUrl = (source["OSTROM_CONSOLE_URL"] ?: "http://localhost:5173").trim().trimEnd('/'),
+    )
 
     override fun start(scope: CoroutineScope, koin: Koin) {
         val repository = koin.get<McpRelayRepository>()

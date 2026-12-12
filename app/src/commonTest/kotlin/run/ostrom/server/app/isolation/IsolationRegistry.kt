@@ -48,6 +48,8 @@ private const val LINK_CALLBACK = "a redirect back from GitHub: its single-use s
     "the browser session that started it finishes"
 private const val DISCORD_CALLBACK = "a redirect back from Discord: its single-use state names the attempt, which " +
     "only the browser session that started it finishes"
+private const val MCP_OAUTH_CALLBACK = "a redirect back from an MCP server's authorization server: its single-use " +
+    "state names the flow, which only the browser session that started it finishes"
 private const val SIGNED = "a webhook signed with the provider's secret: unsigned, it is refused before any lookup"
 /** The content origin's host in the matrix (OSTROM_ARTIFACTS_CONTENT_ORIGIN): the artifact pages are served there. */
 internal const val CONTENT_HOST = "artifacts.test"
@@ -408,6 +410,13 @@ internal val ISOLATION_REGISTRY: Map<String, Case> = mapOf(
     "DELETE /api/v1/mcp/servers/{name}/policies/{policyId}" to
         target("name" to MCP_SERVER, "policyId" to MCP_POLICY, admin = true),
     "POST /api/v1/mcp/servers/{name}/promote" to target("name" to MCP_PERSONAL, admin = true),
+    // OAuth with upstream MCP servers (mcp.oauth.v1): the caller's connections, by server name.
+    "GET /api/v1/mcp/connections" to Case.Target(),
+    "POST /api/v1/mcp/servers/{name}/connection" to target("name" to MCP_SERVER),
+    "DELETE /api/v1/mcp/servers/{name}/connection" to target("name" to MCP_SERVER),
+    "GET /api/v1/mcp/oauth/callback" to Case.Exempt(MCP_OAUTH_CALLBACK),
+    // Ostrom's client ID metadata document: the same for every caller, nothing of an organization's.
+    "GET /api/v1/mcp/oauth/client.json" to Case.Target(),
     "GET /api/v1/me/mcp/servers" to Case.Target(),
     "POST /api/v1/me/mcp/servers" to Case.Target(
         body = """{"name": "taken-mine", "url": "https://mcp.example.com/x", "transport": "http"}""",

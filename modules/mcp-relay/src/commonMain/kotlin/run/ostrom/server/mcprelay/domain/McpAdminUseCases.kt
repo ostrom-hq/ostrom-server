@@ -18,6 +18,7 @@ import kotlin.uuid.Uuid
  * @property credentialHeader The header carrying it; null for Bearer.
  * @property stdio The command (stdio).
  * @property sharing Shared, or each member brings their own credential.
+ * @property oauth OAuth instead of a credential (HTTP).
  */
 data class McpServerPayload(
     val name: String,
@@ -27,6 +28,7 @@ data class McpServerPayload(
     val credentialHeader: String? = null,
     val stdio: StdioSpec? = null,
     val sharing: McpSharing = McpSharing.SHARED,
+    val oauth: McpOAuthSettings? = null,
 )
 
 /** Whether the server can run stdio servers (an MCP host is configured). */
@@ -118,11 +120,20 @@ class McpServerAdministration(
 
     // The endpoint is immutable, as TeamCode's (f8d23496): the members' own credentials, assigned for this host, must
     // never follow a new one.
+    @Suppress("ThrowsCount") // The endpoint, the OAuth setup and the command: each its own refusal.
     internal fun requireSameEndpoint(current: McpServer, next: McpServer) {
         if (next.transport != current.transport || next.url != current.url) {
             throw InvalidMcpServerException(
                 "The address of an MCP server cannot change: its credentials never follow a new host. " +
                     "Add another server.",
+            )
+        }
+        // The OAuth setup is fixed at creation like the endpoint (TeamCode's docs/mcp-oauth.md), and so is the sharing
+        // its connections were made for: only the secret of its client may change; another setup is another server.
+        val oauthChanged = next.oauth?.copy(clientSecretId = null) != current.oauth?.copy(clientSecretId = null)
+        if (oauthChanged || (current.oauth != null && next.sharing != current.sharing)) {
+            throw InvalidMcpServerException(
+                "The OAuth setup of an MCP server cannot change, except the secret of its client. Add another server.",
             )
         }
         // A hosted command's code and visible variables decide where its secrets go, as TeamCode's (launcher,
@@ -153,7 +164,8 @@ class McpServerAdministration(
                 "A per-member server takes each member's credential at assignment, not a shared one.",
             )
         }
-        val referenced = listOfNotNull(server.credentialSecretId) + server.stdio?.secretEnv.orEmpty().values
+        val referenced = listOfNotNull(server.credentialSecretId, server.oauth?.clientSecretId) +
+            server.stdio?.secretEnv.orEmpty().values
         requireSecrets(revealSecrets, caller, referenced)
         requireDistinctAgentName(caller, server)
     }
@@ -199,6 +211,7 @@ internal fun McpServerPayload.toServer(
     version = version,
     createdAt = createdAt,
     ownerMemberId = owner,
+    oauth = oauth,
 )
 
 /** [CreateMcpServerUseCase] through [McpServerAdministration]. */
@@ -267,6 +280,13 @@ class AssignMcpServerUseCaseImpl(
         McpRules.requirePolicy(policy)
         if (credentialSecretId != null && (server.sharing != McpSharing.PER_MEMBER || memberId == null)) {
             throw InvalidMcpServerException("Only a member's assignment to a per-member server carries a credential.")
+        }
+        // A per-member OAuth server takes no member value: the member connects their own account afterwards.
+        if (credentialSecretId != null && server.oauth != null) {
+            throw InvalidMcpServerException(
+                "An OAuth MCP server takes no member credential: " +
+                    "the member connects their own account from the console.",
+            )
         }
         requireSecrets(revealSecrets, caller, listOfNotNull(credentialSecretId))
         val assignment = McpAssignment(caller.orgId, serverId, memberId, policy, credentialSecretId, clock.now())

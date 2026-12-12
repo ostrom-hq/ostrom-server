@@ -5,8 +5,12 @@ import run.ostrom.server.mcprelay.domain.ArgumentCondition
 import run.ostrom.server.mcprelay.domain.ArgumentPolicy
 import run.ostrom.server.mcprelay.domain.ConditionOperator
 import run.ostrom.server.mcprelay.domain.InvalidMcpServerException
+import run.ostrom.server.mcprelay.domain.McpClientAuth
+import run.ostrom.server.mcprelay.domain.McpOAuthGrant
+import run.ostrom.server.mcprelay.domain.McpOAuthSettings
 import run.ostrom.server.mcprelay.domain.McpRules
 import run.ostrom.server.mcprelay.domain.McpServer
+import run.ostrom.server.mcprelay.domain.McpSharing
 import run.ostrom.server.mcprelay.domain.McpTransport
 import run.ostrom.server.mcprelay.domain.OstromMcpServers
 import run.ostrom.server.mcprelay.domain.PolicyEffect
@@ -200,4 +204,46 @@ class McpRulesTest {
         assertFailsWith<InvalidMcpServerException> { McpRules.requirePrefix("Team") }
         assertEquals("ostrom-grafana_ro", McpRules.agentName("ostrom", "grafana.ro"))
     }
+
+    @Test
+    fun anOAuthSetupHoldsOnlyWhatItsGrantUses() {
+        val code = McpOAuthSettings(McpOAuthGrant.AUTHORIZATION_CODE)
+        val signIn = http.copy(oauth = code)
+        McpRules.requireServer(signIn)
+        McpRules.requireServer(
+            signIn.copy(
+                oauth = code.copy(
+                    clientId = "client",
+                    clientSecretId = secret,
+                    scope = "a b",
+                    clientAuth = McpClientAuth.CLIENT_SECRET_POST,
+                ),
+            ),
+        )
+        McpRules.requireServer(signIn.copy(oauth = code.copy(clientId = "public", clientAuth = McpClientAuth.NONE)))
+        refused(signIn.copy(credentialHeader = "X-Api-Key"))
+        refused(signIn.copy(credentialSecretId = secret))
+        refused(signIn.copy(oauth = code.copy(clientId = "with space")))
+        refused(signIn.copy(oauth = code.copy(scope = "bad\"scope")))
+        refused(signIn.copy(oauth = code.copy(clientSecretId = secret)))
+        refused(
+            signIn.copy(oauth = code.copy(clientId = "c", clientSecretId = secret, clientAuth = McpClientAuth.NONE)),
+        )
+        refused(signIn.copy(oauth = code.copy(clientId = "c", clientAuth = McpClientAuth.CLIENT_SECRET_BASIC)))
+        refused(signIn.copy(oauth = code.copy(tokenEndpoint = "https://auth.example.com/token")))
+        refused(stdio.copy(oauth = code))
+
+        val service = McpOAuthSettings(McpOAuthGrant.CLIENT_CREDENTIALS, "client", secret)
+        val account = http.copy(sharing = McpSharing.SHARED, oauth = service)
+        McpRules.requireServer(account)
+        McpRules.requireServer(account.copy(oauth = service.copy(tokenEndpoint = "https://auth.example.com/token")))
+        refused(account.copy(sharing = McpSharing.PER_MEMBER))
+        refused(account.copy(oauth = service.copy(clientSecretId = null)))
+        refused(account.copy(oauth = service.copy(clientId = null, clientSecretId = null)))
+        refused(account.copy(oauth = service.copy(tokenEndpoint = "http://auth.example.com/token")))
+        refused(account.copy(oauth = service.copy(tokenEndpoint = "https://auth.example.com/" + "t".repeat(2048))))
+        refused(account.copy(oauth = service.copy(tokenEndpoint = "https://auth.example.com/a b")))
+        refused(account.copy(oauth = service.copy(tokenEndpoint = "https://auth.example.com/\u0001")))
+    }
 }
+

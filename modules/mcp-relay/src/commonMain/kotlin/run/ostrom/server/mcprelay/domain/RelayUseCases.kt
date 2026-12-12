@@ -32,6 +32,8 @@ import kotlin.uuid.Uuid
  * @property state A stdio server's process, as the minute sweep last recorded it; null for an HTTP server, or when the
  *   states cannot be read.
  * @property failure That process's last failure not yet followed by a successful start.
+ * @property authorization An OAuth server's connection state ([McpConnectionStates]); null without OAuth.
+ * @property authorizeUrl Where an OAuth server is connected.
  */
 data class MemberServer(
     val name: String,
@@ -40,6 +42,8 @@ data class MemberServer(
     val tools: Set<String>?,
     val state: String? = null,
     val failure: String? = null,
+    val authorization: String? = null,
+    val authorizeUrl: String? = null,
 )
 
 /** The servers the calling member reaches: what `ostrom claude` connects. */
@@ -54,10 +58,12 @@ interface ListMemberServersUseCase {
  *
  * @param repository The servers and assignments.
  * @param warmup Starts the stdio processes, or null without an MCP host.
+ * @param oauth The connection states of OAuth servers, or null: they are then listed without one.
  */
 class ListMemberServersUseCaseImpl(
     private val repository: McpRelayRepository,
     private val warmup: HostedWarmup? = null,
+    private val oauth: McpOAuthService? = null,
 ) : ListMemberServersUseCase {
     override suspend fun invoke(caller: Caller): List<MemberServer> {
         val prefix = repository.settings(caller.orgId).agentPrefix
@@ -68,6 +74,7 @@ class ListMemberServersUseCaseImpl(
         val hosted = listed.filter { it.server.transport == McpTransport.STDIO }
         if (hosted.isNotEmpty()) warmup?.warm(caller, hosted)
         val records = if (hosted.isEmpty()) emptyMap() else states(caller, hosted)
+        val authorizations = authorizations(caller, listed)
         return listed.map {
             val record = records?.let { byProcess -> byProcess[it.server.id to it.processMember(caller)] }
             val key = StdioProcessKey.of(it.server, caller.memberId, it.assignment.assignedAt)
@@ -83,7 +90,24 @@ class ListMemberServersUseCaseImpl(
                 it.assignment.policy.tools,
                 state = state,
                 failure = failure,
+                authorization = it.server.oauth?.let { _ -> authorizations[it.server.name] },
+                authorizeUrl = it.server.oauth?.let { _ -> oauth?.connectionsUrl },
             )
+        }
+    }
+
+    // As the hosted states: a connection state that cannot be read never hides a server, it is left out.
+    @Suppress("ReturnCount") // Nothing to read without the service or an OAuth server.
+    private suspend fun authorizations(caller: Caller, listed: List<EffectiveServer>): Map<String, String> {
+        val service = oauth ?: return emptyMap()
+        val bindings = listed.mapNotNull { it.oauthBinding(caller.memberId) }
+        if (bindings.isEmpty()) return emptyMap()
+        return try {
+            service.states(caller.orgId, bindings)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyMap()
         }
     }
 
@@ -226,8 +250,13 @@ class RelayMcpMessageUseCaseImpl(
             upstream.listTools(target, deadlines.list)
         }
         if (outcome is UpstreamResult.Failure) {
-            // An empty list would read as "no tools": the client is told the server failed, and retries.
-            return error(HTTP_OK, id, INTERNAL_ERROR, "The MCP server could not list its tools: ${outcome.message}")
+            return if (outcome.authorizationRequired) {
+                // The agent's MCP status shows why the server has no tools, and where to connect it.
+                error(HTTP_OK, id, AUTHORIZATION_REQUIRED, outcome.message)
+            } else {
+                // An empty list would read as "no tools": the client is told the server failed, and retries.
+                error(HTTP_OK, id, INTERNAL_ERROR, "The MCP server could not list its tools: ${outcome.message}")
+            }
         }
         val tools = (outcome as UpstreamResult.Ok).value
             .filter { tool ->
@@ -333,7 +362,7 @@ class RelayMcpMessageUseCaseImpl(
                 }
                 is UpstreamResult.Failure -> {
                     outcome = answer.outcome
-                    UpstreamResult.Failure(answer.outcome, SecretScrubber.scrub(answer.message, target.secretValues))
+                    answer.copy(message = SecretScrubber.scrub(answer.message, target.secretValues))
                 }
             }
         } catch (error: CancellationException) {
@@ -402,6 +431,11 @@ class RelayMcpMessageUseCaseImpl(
         private const val METHOD_NOT_FOUND = -32601
         private const val INVALID_PARAMS = -32602
         private const val INTERNAL_ERROR = -32603
+
+        /**
+         * Server-defined: an OAuth upstream needs someone to connect it (docs/mcp-oauth.md). The message says where.
+         */
+        const val AUTHORIZATION_REQUIRED: Int = -32010
         private const val ACCEPTED = 202
         private const val BAD_REQUEST = 400
         private const val NOT_FOUND = 404
@@ -457,7 +491,12 @@ private const val HTTP_OK = 200
  */
 internal suspend fun RevealSecretsUseCase.target(caller: Caller, effective: EffectiveServer): UpstreamTarget {
     val server = effective.server
-    val credentialId = effective.assignment.credentialSecretId ?: server.credentialSecretId
+    // An OAuth server takes no stored credential: the relay asks for its current token at each operation.
+    val credentialId = if (server.oauth != null) {
+        null
+    } else {
+        effective.assignment.credentialSecretId ?: server.credentialSecretId
+    }
     val ids = listOfNotNull(credentialId) + server.stdio?.secretEnv.orEmpty().values
     val values = this(caller.orgId, ids)
     // Fail closed: a server never runs nor is called without a credential or variable it was declared with.
@@ -467,5 +506,6 @@ internal suspend fun RevealSecretsUseCase.target(caller: Caller, effective: Effe
         credential = credentialId?.let(values::getValue),
         secretEnv = server.stdio?.secretEnv.orEmpty().mapValues { (_, secretId) -> values.getValue(secretId) },
         processKey = StdioProcessKey.of(server, caller.memberId, effective.assignment.assignedAt),
+        oauth = effective.oauthBinding(caller.memberId),
     )
 }

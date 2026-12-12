@@ -6,6 +6,7 @@ import run.ostrom.server.kernel.errors.OstromException
 import run.ostrom.server.kernel.text.SafePattern
 
 /** Validation of what an admin declares; the MCP host checks the stdio rules again. */
+@Suppress("TooManyFunctions") // One check per part of a declaration, as TeamCode's.
 object McpRules {
     /** The most team servers per org. */
     const val MAX_SERVERS: Int = 64
@@ -23,12 +24,15 @@ object McpRules {
     const val MAX_TOOLS: Int = 256
 
     /** Names kept for the routes next to `POST /api/v1/mcp/{server}`. */
-    val RESERVED_NAMES: Set<String> = setOf("servers", "settings", "calls", "usage", "hosted")
+    val RESERVED_NAMES: Set<String> = setOf("servers", "settings", "calls", "usage", "hosted", "connections", "oauth")
 
     /** The most argument policies per server. */
     const val MAX_POLICIES: Int = 64
 
     private const val MAX_URL = 2048
+
+    /** A client identifier: printable ASCII without spaces (RFC 6749 VSCHAR), at most 2048 (a metadata URL). */
+    private val clientIdPattern = Regex("[\\x21-\\x7E]{1,2048}")
     private const val MAX_ARGS = 32
     private const val MAX_ARG = 512
     private const val MAX_VARIABLES = 48
@@ -120,10 +124,64 @@ object McpRules {
             "An HTTP server URL starts with https:// and has at most $MAX_URL characters.",
         )
         rule(server.stdio == null, "An HTTP server has no command.")
+        server.oauth?.let { requireOAuth(server, it) }
+    }
+
+    /** TeamCode's `validateOAuth` (docs/mcp-oauth.md): what an OAuth setup may hold. */
+    @Suppress("CyclomaticComplexMethod") // One rule per line, as TeamCode's.
+    private fun requireOAuth(server: McpServer, oauth: McpOAuthSettings) {
+        val hasSecret = oauth.clientSecretId != null
+        rule(
+            server.credentialHeader == null && server.credentialSecretId == null,
+            "An OAuth MCP server receives its token in the Authorization header: remove its credential and header.",
+        )
+        oauth.clientId?.let {
+            rule(clientIdPattern.matches(it), "Use a client ID of printable characters without spaces (at most 2048).")
+        }
+        oauth.scope?.let {
+            rule(
+                McpOAuthService.isScope(it),
+                "Write scopes as space-separated OAuth scope tokens (at most 1024 characters).",
+            )
+        }
+        rule(
+            !hasSecret || oauth.clientId != null,
+            "A client secret belongs to a client ID: enter both, or neither to let Ostrom register itself.",
+        )
+        rule(
+            !(oauth.clientAuth == McpClientAuth.NONE && hasSecret),
+            "A client that authenticates with none has no secret.",
+        )
+        rule(
+            oauth.clientAuth == null || oauth.clientAuth == McpClientAuth.NONE || hasSecret,
+            "${oauth.clientAuth?.wire} needs the client secret.",
+        )
+        when (oauth.grant) {
+            McpOAuthGrant.AUTHORIZATION_CODE -> rule(
+                oauth.tokenEndpoint == null,
+                "The token endpoint of a sign-in flow is discovered from the MCP server.",
+            )
+            McpOAuthGrant.CLIENT_CREDENTIALS -> {
+                rule(
+                    server.sharing == McpSharing.SHARED,
+                    "A service account is one identity for everyone assigned: use the shared scope.",
+                )
+                // With a secret, the rules above already refuse `none`.
+                rule(oauth.clientId != null && hasSecret, "Client credentials need the client ID and its secret.")
+                oauth.tokenEndpoint?.let {
+                    rule(
+                        it.startsWith("https://") && it.length <= MAX_URL &&
+                            it.none { c -> c.isWhitespace() || c.isISOControl() },
+                        "The token endpoint starts with https:// and has at most $MAX_URL characters.",
+                    )
+                }
+            }
+        }
     }
 
     private fun requireStdioServer(server: McpServer) {
         val spec = server.stdio ?: invalid("A stdio server needs its command.")
+        rule(server.oauth == null, "OAuth applies to remote HTTPS MCP servers only.")
         rule(
             server.url == null && server.credentialSecretId == null && server.credentialHeader == null,
             "A stdio server takes its credentials as secret variables, not a URL or header.",

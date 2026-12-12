@@ -62,7 +62,7 @@ abstract class RelayPostgresHarness {
     )
 
     /** Browser sessions by default; agents (one an admin's), a device, and a console token that may only read. */
-    protected val principals = mapOf(
+    protected open val principals = mapOf(
         "agent-a" to AuthenticatedPrincipal("agent-a", PrincipalKind.SERVICE, setOf(RelayScopes.AGENT_SESSION)),
         "admin-agent-a" to
             AuthenticatedPrincipal("admin-agent-a", PrincipalKind.SERVICE, setOf(RelayScopes.AGENT_SESSION)),

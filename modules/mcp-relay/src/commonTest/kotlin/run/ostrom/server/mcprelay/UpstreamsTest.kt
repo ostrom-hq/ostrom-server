@@ -4,9 +4,15 @@ package run.ostrom.server.mcprelay
 import run.ostrom.server.kernel.logging.LogLevel
 import run.ostrom.server.kernel.logging.Logger
 import run.ostrom.server.mcprelay.domain.HostedProcessStatus
+import run.ostrom.server.mcprelay.domain.McpBearerChallenge
 import run.ostrom.server.mcprelay.domain.McpHostRefusedException
+import run.ostrom.server.mcprelay.domain.McpOAuthBinding
+import run.ostrom.server.mcprelay.domain.McpOAuthGrant
+import run.ostrom.server.mcprelay.domain.McpOAuthSettings
 import run.ostrom.server.mcprelay.domain.McpOutcome
 import run.ostrom.server.mcprelay.domain.McpTransport
+import run.ostrom.server.mcprelay.domain.McpUpstreamTokenException
+import run.ostrom.server.mcprelay.domain.McpUpstreamTokens
 import run.ostrom.server.mcprelay.domain.StdioLauncher
 import run.ostrom.server.mcprelay.domain.StdioSpec
 import run.ostrom.server.mcprelay.domain.UpstreamResult
@@ -49,6 +55,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+@Suppress("LargeClass") // Every transport and failure of the upstream clients.
 class UpstreamsTest {
     private val requests = mutableListOf<Pair<HttpRequestData, JsonObject?>>()
 
@@ -667,6 +674,44 @@ class UpstreamsTest {
         assertFailsWith<IllegalStateException> { upstream.stop("org:a:1") }
         status = HttpStatusCode.Unauthorized
         assertFailsWith<IllegalStateException> { upstream.stop("org:a:1") }
+    }
+
+    @Test
+    fun anOAuthServerNeedsATokenSourceAndABareRefusalIsAChallengeToo() = realTime {
+        val server = Relay.server("crm")
+        val binding = McpOAuthBinding(
+            server.orgId, server.id, server.name, server.url!!, McpOAuthSettings(McpOAuthGrant.AUTHORIZATION_CODE),
+        )
+        val target = httpTarget().copy(oauth = binding)
+        val unset = HttpMcpUpstream(
+            client { _, _ -> error("never") }, UpstreamAddressGuard(),
+        ).listTools(target, 1.seconds)
+        assertEquals(
+            "This MCP server uses OAuth, which this relay is not set up for.",
+            assertIs<UpstreamResult.Failure>(unset).message,
+        )
+
+        val challenges = mutableListOf<McpBearerChallenge>()
+        val tokens = object : McpUpstreamTokens {
+            override suspend fun token(binding: McpOAuthBinding) = "synthetic-token"
+
+            override suspend fun rejected(
+                binding: McpOAuthBinding,
+                token: String,
+                challenge: McpBearerChallenge,
+                retried: Boolean,
+            ): String {
+                challenges += challenge
+                throw McpUpstreamTokenException("connect it again", authorizationRequired = true)
+            }
+        }
+        val refused = HttpMcpUpstream(
+            client { _, _ -> respond("", HttpStatusCode.Unauthorized) },
+            UpstreamAddressGuard(),
+            tokens = tokens,
+        ).listTools(target, 1.seconds)
+        assertEquals(listOf(McpBearerChallenge(401, null, null, null)), challenges, "$refused")
+        assertTrue(assertIs<UpstreamResult.Failure>(refused).authorizationRequired)
     }
 }
 

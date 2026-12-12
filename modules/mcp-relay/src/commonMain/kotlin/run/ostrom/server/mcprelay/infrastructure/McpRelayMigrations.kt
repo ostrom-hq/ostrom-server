@@ -81,6 +81,74 @@ private val HOSTED_ASSIGNMENTS_SQL: String =
     """
         .trimIndent()
 
+/**
+ * Version 12: OAuth for upstream MCP servers (docs/mcp-oauth.md, TeamCode #294). A server's OAuth settings (JSON, never
+ * a secret) and the client secret's id, apart from the header credential's so that an earlier replica never sends it
+ * as one; the client used with each server's authorization server; the tokens, one row per member of a per-member
+ * server (made under the assignment of `assigned_at`) or one with no subject for a shared server, sealed and bound to
+ * their row, with the refresh claim (`token_version`, `refresh_pending`, `refresh_started_at`) that serializes
+ * refreshes across replicas; and the pending authorizations by the SHA-256 of their `state`. A server's delete takes
+ * all of it.
+ */
+private val OAUTH_SQL: String =
+    """
+    ALTER TABLE mcp_relay_servers ADD COLUMN oauth TEXT;
+    ALTER TABLE mcp_relay_servers ADD COLUMN oauth_client_secret_id UUID;
+    CREATE TABLE mcp_relay_oauth_clients (
+        server_id UUID PRIMARY KEY REFERENCES mcp_relay_servers (id) ON DELETE CASCADE,
+        org_id UUID NOT NULL,
+        issuer TEXT NOT NULL,
+        registration TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        secret_sealed TEXT,
+        client_auth TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE mcp_relay_oauth_tokens (
+        org_id UUID NOT NULL,
+        server_id UUID NOT NULL REFERENCES mcp_relay_servers (id) ON DELETE CASCADE,
+        subject_id UUID,
+        assigned_at TIMESTAMPTZ,
+        tokens_sealed TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        state TEXT NOT NULL,
+        failure TEXT,
+        scope TEXT,
+        required_scope TEXT,
+        expires_at TIMESTAMPTZ,
+        refreshable BOOLEAN NOT NULL,
+        token_version INTEGER NOT NULL,
+        refresh_pending BOOLEAN NOT NULL,
+        refresh_started_at TIMESTAMPTZ,
+        connected_by UUID,
+        connected_at TIMESTAMPTZ NOT NULL,
+        refreshed_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE UNIQUE INDEX mcp_relay_oauth_tokens_subject ON mcp_relay_oauth_tokens (server_id, subject_id) NULLS NOT DISTINCT;
+    CREATE INDEX mcp_relay_oauth_tokens_org ON mcp_relay_oauth_tokens (org_id, server_id, subject_id);
+    CREATE TABLE mcp_relay_oauth_flows (
+        id TEXT PRIMARY KEY,
+        org_id UUID NOT NULL,
+        member_id UUID NOT NULL,
+        server_id UUID NOT NULL REFERENCES mcp_relay_servers (id) ON DELETE CASCADE,
+        subject_id UUID,
+        assigned_at TIMESTAMPTZ,
+        verifier_sealed TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        iss_required BOOLEAN NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT,
+        browser_hash TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX mcp_relay_oauth_flows_server ON mcp_relay_oauth_flows (server_id, subject_id);
+    CREATE INDEX mcp_relay_oauth_flows_member ON mcp_relay_oauth_flows (org_id, member_id, expires_at);
+    """
+        .trimIndent() + "\n" +
+        listOf("mcp_relay_oauth_clients", "mcp_relay_oauth_tokens", "mcp_relay_oauth_flows")
+            .joinToString("\n") { tenantTableSql(it) }
+
 /** The schema of the MCP relay; its tables start with `mcp_relay_`, each confined to its org by row-level security. */
 val McpRelayMigrations: List<SchemaMigration> = listOf(
     SchemaMigration(
@@ -258,4 +326,5 @@ val McpRelayMigrations: List<SchemaMigration> = listOf(
             CREATE INDEX mcp_relay_policies_server ON mcp_relay_policies (server_id, created_at, id)
         """.trimIndent(),
     ),
+    SchemaMigration(version = 12, name = "mcp_relay_oauth", sql = OAUTH_SQL),
 )

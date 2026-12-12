@@ -9,6 +9,8 @@ import run.ostrom.server.mcprelay.domain.ConditionOperator
 import run.ostrom.server.mcprelay.domain.ListMemberServersUseCaseImpl
 import run.ostrom.server.mcprelay.domain.McpCallLimiter
 import run.ostrom.server.mcprelay.domain.McpLimits
+import run.ostrom.server.mcprelay.domain.McpOAuthGrant
+import run.ostrom.server.mcprelay.domain.McpOAuthSettings
 import run.ostrom.server.mcprelay.domain.McpOperation
 import run.ostrom.server.mcprelay.domain.McpOutcome
 import run.ostrom.server.mcprelay.domain.McpServer
@@ -561,6 +563,15 @@ class RelayMcpMessageUseCaseTest {
         assertEquals(listOf("teamcode-discord", "teamcode-grafana"), listed.map { it.agentName })
         assertEquals(setOf("a", "b"), listed.last().tools)
         assertEquals(null, listed.first().tools)
+    }
+
+    @Test
+    fun anOAuthServerListedWithoutTheOAuthServiceShowsNoConnection() = runTest {
+        val crm = Relay.server("crm").copy(oauth = McpOAuthSettings(McpOAuthGrant.AUTHORIZATION_CODE))
+        repository.servers += crm
+        repository.assign(crm, null)
+        val listed = ListMemberServersUseCaseImpl(repository)(Relay.memberA).single()
+        assertEquals(null to null, listed.authorization to listed.authorizeUrl)
     }
 
     @Test

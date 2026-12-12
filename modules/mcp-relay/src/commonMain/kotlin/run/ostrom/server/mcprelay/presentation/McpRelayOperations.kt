@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+@file:Suppress("TooManyFunctions") // One declaration function per group of the relay's operations.
 package run.ostrom.server.mcprelay.presentation
 
 import run.ostrom.server.kernel.http.docs.ApiCatalog
@@ -62,6 +63,8 @@ internal fun ApiCatalog.mcpRelayOperations() {
     policyOperations()
     journalOperations()
     hostedOperations()
+    connectionOperations()
+    oauthOperations()
     endpointOperations()
 }
 
@@ -509,5 +512,115 @@ private fun ApiCatalog.endpointOperations() {
             pathId("server", "The relayed server's name.")
         }
         responses { error(HttpStatusCode.MethodNotAllowed, "No session is held.") }
+    }
+}
+
+private const val OAUTH_PERSON = "A person only (`mcp.oauth.v1`): a service key, an agent or a device token " +
+    "is refused (`forbidden`)."
+
+/** The caller's OAuth connections (docs/mcp-oauth.md). */
+@Suppress("LongMethod") // One block per connection operation.
+private fun ApiCatalog.connectionOperations() {
+    get("/api/v1/mcp/connections") {
+        operationId = "listMcpConnections"
+        tag(TAG)
+        summary = "The caller's MCP servers that use OAuth, with their connection states."
+        description = "The servers the caller reaches that use OAuth (a per-member server with their own account, a " +
+            "personal one, a shared one), and for an administrator every shared team server that uses OAuth, " +
+            "whether or not it is assigned to them. Never a token. `redirectUri` is the address to register with an " +
+            "authorization server that needs a client ID. $OAUTH_PERSON Scope `mcp:read`."
+        parameters { organizationHeader() }
+        responses {
+            ok<McpConnectionsPage>("The servers, the caller's first, by name.")
+            error(HttpStatusCode.Forbidden, OAUTH_PERSON)
+        }
+    }
+    post("/api/v1/mcp/servers/{name}/connection") {
+        operationId = "connectMcpServer"
+        tag(TAG)
+        summary = "Connect an MCP server that uses OAuth."
+        description = "The authorization code grant answers `redirect` with the authorization server's page, where " +
+            "the browser signs in (PKCE, `state`, `resource`); the sign-in comes back to `mcpOAuthCallback` with the " +
+            "same browser session, so it starts from the console only (`browser_session_required` otherwise). The " +
+            "client credentials grant (a service account) fetches a token at once and answers `connected` " +
+            "(audited, `mcp.oauth.connected`). A member connects their per-member and personal servers, an " +
+            "administrator the shared team servers. $OAUTH_PERSON Scope `mcp:use`."
+        parameters {
+            organizationHeader()
+            pathId("name", SERVER_NAME)
+        }
+        responses {
+            ok<McpConnectStartDto>("Where to sign in, or the service account's token fetched.")
+            error(
+                HttpStatusCode.Forbidden,
+                "Not a person, not from a browser session (`browser_session_required`), or a shared server an " +
+                    "administrator connects (`forbidden`).",
+            )
+            notFound("No server the caller reaches or administers uses OAuth under this name (`not_found`).")
+            conflict(
+                "The authorization server offers no PKCE (`mcp_oauth_no_pkce`), no way to register " +
+                    "(`mcp_oauth_client_required`), or another issuer than the client ID's " +
+                    "(`mcp_oauth_server_changed`).",
+            )
+            error(
+                HttpStatusCode.ServiceUnavailable,
+                "The MCP server or its authorization server could not be reached or read (`mcp_oauth_unreachable`, " +
+                    "`mcp_oauth_discovery`, `mcp_oauth_registration`, `mcp_oauth_token`), or refused the client " +
+                    "credentials (`mcp_oauth_failed`). Never the server's own description.",
+            )
+        }
+    }
+    delete("/api/v1/mcp/servers/{name}/connection") {
+        operationId = "disconnectMcpServer"
+        tag(TAG)
+        summary = "Disconnect an MCP server that uses OAuth."
+        description = "Removes the stored tokens and revokes them at the authorization server when it offers " +
+            "revocation (best effort). Audited when there was a connection (`mcp.oauth.disconnected`). " +
+            "$OAUTH_PERSON Scope `mcp:use`."
+        parameters {
+            organizationHeader()
+            pathId("name", SERVER_NAME)
+        }
+        responses {
+            empty("Disconnected, or there was no connection.", HttpStatusCode.NoContent)
+            error(HttpStatusCode.Forbidden, "$OAUTH_PERSON Or a shared server an administrator connects.")
+            notFound("No server the caller reaches or administers uses OAuth under this name (`not_found`).")
+        }
+    }
+}
+
+/** The public side of the OAuth flows. */
+private fun ApiCatalog.oauthOperations() {
+    get("/api/v1/mcp/oauth/callback") {
+        operationId = "mcpOAuthCallback"
+        tag(TAG)
+        summary = "Finish connecting an MCP server (the authorization server's return)."
+        description = "The redirect URI Ostrom registers. The single-use `state` identifies the flow and its member, " +
+            "and must come back with the browser session that started it; `iss` must name the authorization " +
+            "server the flow was started with (RFC 9207). This route never answers with an error body: the browser " +
+            "is always sent back to the console's `/mcp/connections` page with `connected=<server>` or " +
+            "`error=<error.type>`: `mcp_oauth_flow_not_found`, `mcp_oauth_browser_mismatch`, " +
+            "`mcp_oauth_issuer_mismatch`, `mcp_oauth_denied`, `mcp_oauth_assignment_changed` or " +
+            "`mcp_oauth_unreachable`."
+        parameters {
+            queryText("state", "The state of the start.")
+            queryText("code", "The authorization code.")
+            queryText("iss", "The authorization server's issuer.")
+            queryText("error", "The authorization server's refusal; only a plain code is kept.")
+        }
+        responses {
+            empty("A redirect to the console, with the outcome in its address.", HttpStatusCode.Found)
+        }
+    }
+    get("/api/v1/mcp/oauth/client.json") {
+        operationId = "mcpOAuthClientMetadata"
+        tag(TAG)
+        summary = "Ostrom's OAuth client ID metadata document."
+        description = "Authorization servers that support client ID metadata documents fetch it: its URL is " +
+            "Ostrom's client ID, and it names the redirect URI. Served only from an HTTPS public URL."
+        responses {
+            anyJson(HttpStatusCode.OK, "The document.")
+            notFound("The server's public URL is not HTTPS (`not_found`).")
+        }
     }
 }
