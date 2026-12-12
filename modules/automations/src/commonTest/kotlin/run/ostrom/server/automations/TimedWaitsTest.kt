@@ -170,7 +170,7 @@ class TimedWaitsTest {
         assertEquals(setOf(event.id), ids("event"))
         assertEquals(setOf(time.id, event.id, human.id), ids("all"))
         val bad = assertFailsWith<InvalidWaitException> { ids("clock") }
-        assertEquals("resolver is human, time, event or all.", bad.message)
+        assertEquals("resolver is human, time, event, session or all.", bad.message)
     }
 
     @Test

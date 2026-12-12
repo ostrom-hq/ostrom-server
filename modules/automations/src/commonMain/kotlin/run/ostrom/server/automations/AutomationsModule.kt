@@ -30,6 +30,8 @@ import run.ostrom.server.automations.domain.WaitEventRateLimit
 import run.ostrom.server.automations.domain.WaitEventSecrets
 import run.ostrom.server.automations.domain.TimedWaitsRepository
 import run.ostrom.server.automations.domain.WaitAgentResolver
+import run.ostrom.server.automations.domain.AgentReplyWaits
+import run.ostrom.server.automations.domain.AgentReplyWaitsImpl
 import run.ostrom.server.automations.domain.WaitEvents
 import run.ostrom.server.automations.domain.NoSecretSessions
 import run.ostrom.server.automations.domain.WaitSecretSessions
@@ -71,6 +73,7 @@ import run.ostrom.server.kernel.database.SchemaMigration
 import run.ostrom.server.kernel.events.WaitSummaries
 import run.ostrom.server.kernel.http.docs.ApiCatalog
 import run.ostrom.server.kernel.module.ServerModule
+import run.ostrom.server.kernel.sessions.SessionInbox
 import run.ostrom.server.kernel.sessions.AgentSessions
 import run.ostrom.server.kernel.sessions.CloudProfileDirectory
 import run.ostrom.server.kernel.sessions.CloudSessionWakes
@@ -155,7 +158,12 @@ object AutomationsModule : ServerModule {
         }
         single { DueWaitsWorker(get(), get()) }
         single<ReadWaitsUseCase> { ReadWaitsUseCaseImpl(get(), get()) }
-        single<WakeWaitsUseCase> { WakeWaitsUseCaseImpl(get(), get(), get()) }
+        // The messages queued on a local session by other sessions come with the answers (the runners module's).
+        // The waits of messages between sessions (the runners module's), woken as an answer is.
+        single<AgentReplyWaits> { AgentReplyWaitsImpl(get(), get<WaitEvents>(named(WAKING)), get()) }
+        single<WakeWaitsUseCase> {
+            WakeWaitsUseCaseImpl(get(), get(), get(), inbox = getOrNull<SessionInbox>())
+        }
         single<SessionEndListener> {
             CancelSessionWaitsUseCaseImpl(get(), get<WaitEvents>(named(WAKING)), get())
         }

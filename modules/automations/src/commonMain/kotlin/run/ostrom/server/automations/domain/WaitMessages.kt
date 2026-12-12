@@ -103,6 +103,8 @@ internal object WaitMessages {
      * @return The message.
      */
     fun resolved(wait: Wait): String {
+        // A reply from another session, or its timeout, reads as a message between sessions.
+        if (wait.resolver == WaitResolver.SESSION) return AgentMessages.resolved(wait)
         val answer = wait.answer
         val action = answer?.action.orEmpty()
         val values = answer?.values.orEmpty()

@@ -79,7 +79,8 @@ internal object TimedWaitRules {
     fun resolver(wire: String?): WaitResolver = if (wire == null) {
         WaitResolver.HUMAN
     } else {
-        WaitResolver.entries.firstOrNull { it.wire == wire }
+        // A reply from another session is opened by the messages between sessions only.
+        WaitResolver.entries.firstOrNull { it.wire == wire && it != WaitResolver.SESSION }
             ?: throw InvalidWaitException("resolver is human, time or event.")
     }
 

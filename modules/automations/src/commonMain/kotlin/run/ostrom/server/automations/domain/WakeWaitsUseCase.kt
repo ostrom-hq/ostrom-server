@@ -2,6 +2,7 @@
 package run.ostrom.server.automations.domain
 
 import kotlinx.coroutines.delay
+import run.ostrom.server.kernel.sessions.SessionInbox
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -41,12 +42,15 @@ interface WakeWaitsUseCase {
  * @param repository Where waits are stored.
  * @param sessions Who answered, by username.
  * @param clock The time.
+ * @param inbox The messages queued on a local session by other sessions (`runners.cloud.agentmessages.v1`), handed
+ *   over with the answers; none without the runners module.
  * @param sleep Waits between two looks.
  */
 class WakeWaitsUseCaseImpl(
     private val repository: WaitsRepository,
     private val sessions: WaitSessions,
     private val clock: Clock,
+    private val inbox: SessionInbox? = null,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) : WakeWaitsUseCase {
     override suspend fun wake(caller: WaitCaller, waitMillis: Long?): WaitWakeResult {
@@ -60,9 +64,10 @@ class WakeWaitsUseCaseImpl(
             // taken at the next look (an answer and its wake are written at once).
             val open = repository.hasOpen(caller.orgId, segments)
             val taken = repository.takeAnswered(caller.orgId, segments, BATCH)
-            if (taken.isNotEmpty() || !open || clock.now() >= deadline) {
-                return WaitWakeResult(open, taken.map { message(caller, it) })
-            }
+            // A message from another session queued on a local session comes with them, each once (TeamCode #292).
+            val queued = caller.principal?.let { inbox?.take(it, BATCH) }.orEmpty()
+            val messages = taken.map { message(caller, it) } + queued
+            if (messages.isNotEmpty() || !open || clock.now() >= deadline) return WaitWakeResult(open, messages)
             sleep(POLL_MILLIS)
         }
     }

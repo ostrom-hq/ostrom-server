@@ -58,6 +58,19 @@ interface CloudConversationStore {
     /** Marks the session's pending wake requests handled. */
     suspend fun clearWake(orgId: Uuid, sessionId: Uuid)
 
+    /**
+     * Hands over the messages queued on a session that no runner reads (a local session: its launch reads them at its
+     * stops, `POST /api/v1/waits/wake`): each once, oldest first, marked consumed.
+     *
+     * @param orgId The organization.
+     * @param sessionId The session.
+     * @param limit The most messages.
+     * @param now The time.
+     *
+     * @return Their texts, oldest first.
+     */
+    suspend fun takeQueuedMessages(orgId: Uuid, sessionId: Uuid, limit: Int, now: Instant): List<String>
+
     /** @return Sessions of every organization holding a queued message still waiting to wake them. */
     suspend fun pendingWakes(limit: Int): List<PendingWake>
 

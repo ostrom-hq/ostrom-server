@@ -260,6 +260,30 @@ internal class CloudConversationStoreImpl(private val database: JdbcDatabase) : 
         }
     }
 
+    // Read at each stop of a local run: the `(session_id, status, created_at)` index holds the queued ones in order.
+    override suspend fun takeQueuedMessages(orgId: Uuid, sessionId: Uuid, limit: Int, now: Instant): List<String> =
+        database.inOrg(orgId) {
+            val t = RunnersSessionInputs
+            val queued = t.select(t.id, t.text)
+                .where {
+                    (t.orgId eq orgId) and (t.sessionId eq sessionId) and
+                        (t.status eq CloudInputStatus.QUEUED.wire) and (t.kind eq CloudInputKind.MESSAGE.wire)
+                }
+                .orderBy(t.createdAt to SortOrder.ASC)
+                .limit(limit)
+                .forUpdate()
+                .map { it[t.id] to it[t.text].orEmpty() }
+            if (queued.isNotEmpty()) {
+                t.update({ (t.orgId eq orgId) and (t.id inList queued.map { it.first }) }) {
+                    it[status] = CloudInputStatus.CONSUMED.wire
+                    it[consumedAt] = now
+                    it[finishedAt] = now
+                    it[wakePending] = false
+                }
+            }
+            queued.map { it.second }
+        }
+
     override suspend fun pendingWakes(limit: Int): List<PendingWake> = database.query {
         val w = RunnersConversationWakes
         w.of(limit).select(w.sessionId, w.orgId, w.inputId)

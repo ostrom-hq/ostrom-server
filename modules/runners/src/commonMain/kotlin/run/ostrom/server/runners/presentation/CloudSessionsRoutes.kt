@@ -66,6 +66,7 @@ fun Route.cloudSessionsRoutes(dependencies: CloudSessionsRoutesDependencies) = w
             )
         }
         creationRoutes(dependencies)
+        agentMessageRoutes(dependencies)
         get<CloudSessionsApi.Id> { params ->
             val caller = orgResolver.callerOf(call.requirePrincipal(), CLOUD_READ)
             call.respond(hosts.response(getCloudSession(caller, sessionId(params.id))))

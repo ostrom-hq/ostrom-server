@@ -104,6 +104,11 @@ import run.ostrom.server.runners.domain.ListSessionDirectoryUseCase
 import run.ostrom.server.runners.domain.ListSessionDirectoryUseCaseImpl
 import run.ostrom.server.runners.domain.SessionAgents
 import run.ostrom.server.runners.domain.SessionAgentsImpl
+import run.ostrom.server.runners.domain.AgentMessageRateLimit
+import run.ostrom.server.runners.domain.SendAgentMessageUseCaseImpl
+import run.ostrom.server.runners.infrastructure.RunnersSessionInbox
+import run.ostrom.server.automations.domain.AgentReplyWaits
+import run.ostrom.server.kernel.sessions.SessionInbox
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCase
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCaseImpl
 import run.ostrom.server.runners.domain.ListRunnersUseCase
@@ -321,6 +326,11 @@ object RunnersModule : ServerModule {
             ListSessionDirectoryUseCaseImpl(get(), getOrNull<MemberLogins>() ?: NoMemberLogins)
         }
         single<SessionAgents> { SessionAgentsImpl(getOrNull<AgentMembers>(), get()) }
+        // Messages between sessions, once the automations module keeps the senders' waits for a reply; a local
+        // session's launch reads its queued messages through the waits' wake.
+        single { AgentMessageWiring(getOrNull<AgentReplyWaits>()) }
+        single { AgentMessageRateLimit(get()) }
+        single<SessionInbox> { RunnersSessionInbox(get(), get(), get(), get()) }
         single<ChangeCloudSessionUseCase> { ChangeCloudSessionUseCaseImpl(get(), get(), get(), get()) }
         // Ostrom-On-Behalf-Of names a member by id or login, which the orgs module knows: without it, it is ignored.
         single<ResolveCloudActorUseCase> {
@@ -441,6 +451,12 @@ object RunnersModule : ServerModule {
             CloudSessionsRoutesDependencies(
                 get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), environment, get(), get(), get(),
                 inference, get(), get(), get(), get(),
+                get<AgentMessageWiring>().replies?.let { replies ->
+                    SendAgentMessageUseCaseImpl(
+                        get(), get(), get(), replies, getOrNull<MemberDirectory>(), getOrNull<MemberLogins>(),
+                        get(), get(),
+                    )
+                },
             )
         }
         single<ListRunnersUseCase> { ListRunnersUseCaseImpl(get(), get()) }
@@ -561,6 +577,8 @@ object RunnersModule : ServerModule {
             ServerFeatures.RUNNERS_CLOUD_SESSIONS_OWNER,
             // The organization's directory (`?scope=org`), for any member and a session's own agent token.
             ServerFeatures.RUNNERS_CLOUD_DIRECTORY,
+            // Messages between sessions, once the automations module keeps the senders' waits.
+            ServerFeatures.RUNNERS_CLOUD_AGENT_MESSAGES.takeIf { koin.agentMessages() },
             // The recipe, the Git identity and the owner's values (none without the secrets module), once the orgs
             // module says who is an active member: without it, no session would prepare.
             ServerFeatures.RUNNERS_CLOUD_ENVIRONMENT.takeIf { members },
@@ -731,3 +749,13 @@ class InferenceWiring(val store: CloudInferenceCredentialStore?) {
  */
 private fun Scope.ownerLogins(): RunnerPrincipalResolver? =
     getOrNull<SignedInDevices>()?.let { OwnerLoginPrincipalResolver(get(), it, get(), get()) }
+
+/**
+ * The automations module's waits for a reply, when it is present: messages between sessions need them.
+ *
+ * @property replies The senders' waits; null without the automations module.
+ */
+internal class AgentMessageWiring(val replies: AgentReplyWaits?)
+
+/** Whether messages between sessions are served: the automations module keeps the senders' waits. */
+private fun Koin.agentMessages(): Boolean = getOrNull<AgentMessageWiring>()?.replies != null

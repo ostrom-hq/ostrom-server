@@ -128,6 +128,23 @@ interface CloudConversationService {
      */
     suspend fun wakePending(limit: Int): Int
 
+    /**
+     * Queues a message from another session as its owner's input (TeamCode's `queueWaitAnswer`, the waits' delivery
+     * path): the runner of a cloud or remote session reads it, and a sleeping one is woken for it; a local session's
+     * launch reads it at its stops (`POST /api/v1/waits/wake`), never woken. Sent twice with one [clientKey], it is
+     * queued once.
+     *
+     * @param session The recipient session, read by the caller.
+     * @param text The message.
+     * @param clientKey Its idempotency key.
+     *
+     * @return Whether this call resumed a sleeping session.
+     *
+     * @throws CloudConversationException `terminal_session` (409) for a session whose agent runs in a terminal, which
+     *   reads no queue; `session_not_running` (409) for an ended one.
+     */
+    suspend fun queueAgentMessage(session: CloudSession, text: String, clientKey: String): Boolean
+
     /** Constants and readers of the enclosing type. */
     companion object {
         /** Only the owner, in person and for themselves, turns Bypass on or off (403 `bypass_owner_only`). */
@@ -407,6 +424,30 @@ class CloudConversationServiceImpl(
         return woken
     }
 
+    override suspend fun queueAgentMessage(session: CloudSession, text: String, clientKey: String): Boolean {
+        conversation(session)
+        ended(session)
+        val local = session.kind == SessionKind.LOCAL
+        val input = CloudInput(
+            id = Uuid.random(),
+            orgId = session.orgId,
+            sessionId = session.id,
+            kind = CloudInputKind.MESSAGE,
+            status = CloudInputStatus.QUEUED,
+            authorId = session.ownerId,
+            credentialId = AGENT_MESSAGES_CREDENTIAL,
+            text = text,
+            wake = !local,
+            clientKey = clientKey,
+            requestDigest = null,
+            createdAt = clock.now(),
+        )
+        return when (val outcome = store.insertInput(NewInput(input, null), MAX_PENDING)) {
+            is InputOutcome.Replayed -> false
+            is InputOutcome.Accepted -> !local && sleeping(session) && wakeFor(outcome.input)
+        }
+    }
+
     /** Resumes the session of a message that asked to; the mark stays for the sweep when the plan refused. */
     private suspend fun wakeFor(input: CloudInput): Boolean {
         val outcome = wake.forMessage(input.orgId, input.sessionId, input.id)
@@ -493,6 +534,9 @@ class CloudConversationServiceImpl(
         )
     }
 }
+
+/** The credential the messages between sessions are queued with: the server writes them, as its owner's input. */
+const val AGENT_MESSAGES_CREDENTIAL = "session-messages"
 
 /** Refusals of the plan or the owner, which the sweep tries once more. */
 private val RETRIED = setOf(

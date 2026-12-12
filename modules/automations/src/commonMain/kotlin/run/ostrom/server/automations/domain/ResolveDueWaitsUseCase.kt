@@ -63,7 +63,8 @@ class ResolveDueWaitsUseCaseImpl(
     }
 
     private suspend fun settle(due: DueWait, now: Instant): Boolean {
-        val timedOut = due.resolver == WaitResolver.EVENT
+        // An event and a reply from another session time out; a time is reached.
+        val timedOut = due.resolver != WaitResolver.TIME
         val action = if (timedOut) TimedWaitRules.TIMED_OUT else TimedWaitRules.TIME_REACHED
         val answer = WaitAnswer(action, emptyMap(), TimedWaitRules.SYSTEM, now)
         val resolved = repository.settle(due.orgId, due.id, answer, due = true)
