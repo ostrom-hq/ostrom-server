@@ -32,6 +32,9 @@ import run.ostrom.server.automations.domain.TimedWaitsRepository
 import run.ostrom.server.automations.domain.WaitAgentResolver
 import run.ostrom.server.automations.domain.AgentReplyWaits
 import run.ostrom.server.automations.domain.AgentReplyWaitsImpl
+import run.ostrom.server.automations.domain.StartRequestWaits
+import run.ostrom.server.automations.domain.StartRequestWaitsImpl
+import run.ostrom.server.automations.domain.WaitAnswerReaction
 import run.ostrom.server.automations.domain.WaitEvents
 import run.ostrom.server.automations.domain.NoSecretSessions
 import run.ostrom.server.automations.domain.WaitSecretSessions
@@ -161,6 +164,8 @@ object AutomationsModule : ServerModule {
         // The messages queued on a local session by other sessions come with the answers (the runners module's).
         // The waits of messages between sessions (the runners module's), woken as an answer is.
         single<AgentReplyWaits> { AgentReplyWaitsImpl(get(), get<WaitEvents>(named(WAKING)), get()) }
+        // The waits of sessions started by a session (the runners module's), whose answers it acts on.
+        single<StartRequestWaits> { StartRequestWaitsImpl(get(), get<WaitEvents>(named(WAKING)), get()) }
         single<WakeWaitsUseCase> {
             WakeWaitsUseCaseImpl(get(), get(), get(), inbox = getOrNull<SessionInbox>())
         }
@@ -168,7 +173,8 @@ object AutomationsModule : ServerModule {
             CancelSessionWaitsUseCaseImpl(get(), get<WaitEvents>(named(WAKING)), get())
         }
         single<AnswerWaitUseCase> {
-            AnswerWaitUseCaseImpl(get(), get<WaitEvents>(named(WAKING)), get(), get())
+            val reaction = getOrNull<WaitAnswerReaction>()
+            AnswerWaitUseCaseImpl(get(), get<WaitEvents>(named(WAKING)), get(), get(), reaction)
         }
         single {
             WaitsRoutesDependencies(

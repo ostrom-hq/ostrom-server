@@ -109,6 +109,10 @@ import run.ostrom.server.runners.domain.SendAgentMessageUseCaseImpl
 import run.ostrom.server.runners.infrastructure.RunnersSessionInbox
 import run.ostrom.server.runners.infrastructure.RunnersSessionDevices
 import run.ostrom.server.automations.domain.AgentReplyWaits
+import run.ostrom.server.runners.domain.SessionStartsImpl
+import run.ostrom.server.automations.domain.NoWaitAnswerReaction
+import run.ostrom.server.automations.domain.WaitAnswerReaction
+import run.ostrom.server.automations.domain.StartRequestWaits
 import run.ostrom.server.kernel.sessions.SessionInbox
 import run.ostrom.server.kernel.sessions.SessionDevices
 import run.ostrom.server.runners.domain.ListRegisteredRunnersUseCase
@@ -332,6 +336,19 @@ object RunnersModule : ServerModule {
         // session's launch reads its queued messages through the waits' wake.
         single { AgentMessageWiring(getOrNull<AgentReplyWaits>()) }
         single { AgentMessageRateLimit(get()) }
+        // Sessions started by a session (runners.cloud.startrequests.v1): the owner's wait is the automations
+        // module's, the device's daemon and the owner's account the identity and orgs modules'.
+        single {
+            val starts = getOrNull<StartRequestWaits>()?.let { waits ->
+                val logins = getOrNull<MemberLogins>() ?: NoMemberLogins
+                val daemons = getOrNull<DeviceDaemons>()
+                val members = getOrNull<MemberDirectory>()
+                SessionStartsImpl(get(), get(), get(), get(), waits, daemons, members, logins, get())
+            }
+            StartWiring(starts)
+        }
+        // The automations module runs it when the owner answers a start request.
+        single<WaitAnswerReaction> { get<StartWiring>().starts ?: NoWaitAnswerReaction }
         single<SessionInbox> { RunnersSessionInbox(get(), get(), get(), get()) }
         // The devices list: a session's agent token lists its owner's devices, and each one's hosted sessions.
         single<SessionDevices> { RunnersSessionDevices(get(), get()) }
@@ -461,6 +478,7 @@ object RunnersModule : ServerModule {
                         get(), get(),
                     )
                 },
+                get<StartWiring>().starts,
             )
         }
         single<ListRunnersUseCase> { ListRunnersUseCaseImpl(get(), get()) }
@@ -583,6 +601,12 @@ object RunnersModule : ServerModule {
             ServerFeatures.RUNNERS_CLOUD_DIRECTORY,
             // Messages between sessions, once the automations module keeps the senders' waits.
             ServerFeatures.RUNNERS_CLOUD_AGENT_MESSAGES.takeIf { koin.agentMessages() },
+            // Sessions started by a session: remote sessions, once the owner's waits, the devices' daemons and the
+            // members are known.
+            ServerFeatures.RUNNERS_CLOUD_START_REQUESTS.takeIf {
+                announced && members && koin.getOrNull<StartRequestWaits>() != null &&
+                    koin.getOrNull<DeviceDaemons>() != null
+            },
             // The `ostrom-sessions` MCP server's tools: the directory, the messages and the devices' details (this
             // module's SessionDevices, which the identity module's devices list reads).
             ServerFeatures.SESSIONS_MCP.takeIf { koin.agentMessages() },
@@ -763,6 +787,14 @@ private fun Scope.ownerLogins(): RunnerPrincipalResolver? =
  * @property replies The senders' waits; null without the automations module.
  */
 internal class AgentMessageWiring(val replies: AgentReplyWaits?)
+
+/**
+ * Sessions started by a session, when the automations module keeps the owner's waits (announced once the identity and
+ * orgs modules also know the devices and the members).
+ *
+ * @property starts The requests and the reaction to their answers; null without the automations module.
+ */
+internal class StartWiring(val starts: SessionStartsImpl?)
 
 /** Whether messages between sessions are served: the automations module keeps the senders' waits. */
 private fun Koin.agentMessages(): Boolean = getOrNull<AgentMessageWiring>()?.replies != null

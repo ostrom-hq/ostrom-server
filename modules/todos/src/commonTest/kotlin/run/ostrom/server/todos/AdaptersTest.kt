@@ -111,8 +111,14 @@ class AdaptersTest {
             return stored.values.filter { it.status == filter.status && it.sessionId in filter.sessionIds.orEmpty() }
                 .take(limit)
         }
-        override suspend fun resolve(orgId: Uuid, id: Uuid, answer: WaitAnswer, secrets: List<WaitSecret>): Wait? =
-            unused()
+        override suspend fun resolve(
+            orgId: Uuid,
+            id: Uuid,
+            answer: WaitAnswer,
+            secrets: List<WaitSecret>,
+            wake: Boolean,
+        ): Wait? = unused()
+        override suspend fun react(orgId: Uuid, id: Uuid, outcome: String): Wait? = unused()
         override suspend fun serveSecrets(
             orgId: Uuid,
             sessionId: String,

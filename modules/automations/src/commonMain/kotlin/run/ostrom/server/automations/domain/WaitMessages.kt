@@ -19,7 +19,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * ```
  *
  * One line per filled field, a list joined by `, `, a multi-line value indented by two spaces on its next lines; cut
- * at 32 000 characters, the most a message holds.
+ * at 32 000 characters, the most a message holds. An answer the server acted on ([WaitAnswerReaction]) ends with
+ * `result: <what it did>` on one line, kept whole under the cap (TeamCode's `withOutcome`).
  */
 internal object WaitMessages {
     /** The first words of every such message. */
@@ -57,7 +58,11 @@ internal object WaitMessages {
                 }
             }
         }
-        return cut(lines.joinToString("\n"))
+        // What the server did with the answer, on one line, kept whole: the answer's lines are cut before it.
+        val result = wait.outcome?.takeIf { it.isNotEmpty() }
+            ?.let { "\nresult: " + line(it).take(MAX_OUTCOME) }
+            .orEmpty()
+        return cut(lines.joinToString("\n"), MAX_LENGTH - result.length) + result
     }
 
     /**
@@ -74,10 +79,10 @@ internal object WaitMessages {
         }
 
     /** At most [MAX_LENGTH] characters, never half of a character in two (an emoji): the hook prints it as JSON. */
-    private fun cut(text: String): String = if (text.length <= MAX_LENGTH) {
+    private fun cut(text: String, max: Int = MAX_LENGTH): String = if (text.length <= max) {
         text
     } else {
-        text.take(MAX_LENGTH - CUT.length).dropLastWhile { it.isHighSurrogate() } + CUT
+        text.take(max - CUT.length).dropLastWhile { it.isHighSurrogate() } + CUT
     }
 
     /**
@@ -134,6 +139,9 @@ internal object WaitMessages {
 
     private val EVENT_KEYS = listOf("result", "url", "note")
     private const val MAX_EVENT_VALUE = 2_000
+
+    /** The longest line of what the server did with an answer. */
+    private const val MAX_OUTCOME = 2_000
 
     /** Control characters dropped, but newlines and tabs. */
     private fun clean(text: String): String =

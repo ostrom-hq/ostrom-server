@@ -2,6 +2,7 @@
 package run.ostrom.server.runners.presentation
 
 import io.ktor.resources.Resource
+import run.ostrom.core.api.models.CloudSessionStarts
 import kotlinx.serialization.Serializable
 
 /**
@@ -555,4 +556,17 @@ data class RunnerHeartbeatRequest(
 data class RunnerHeartbeatResponse(
     val instruction: String,
     val state: String,
+)
+
+/**
+ * The answer to a session's request to start another when its owner is asked first (`runners.cloud.startrequests.v1`,
+ * ostrom-core's `CloudSessionApproval`).
+ *
+ * @property waitId The owner's wait.
+ * @property status `awaiting_approval`.
+ */
+@Serializable
+data class CloudSessionApproval(
+    val waitId: String,
+    val status: String = CloudSessionStarts.AWAITING_APPROVAL,
 )

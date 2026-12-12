@@ -12,6 +12,7 @@ import run.ostrom.server.runners.domain.GetCloudSessionUseCase
 import run.ostrom.server.runners.domain.ListCloudSessionsUseCase
 import run.ostrom.server.runners.domain.ListSessionDirectoryUseCase
 import run.ostrom.server.runners.domain.SendAgentMessageUseCase
+import run.ostrom.server.runners.domain.StartSessionUseCase
 import run.ostrom.server.runners.domain.SessionAgents
 import run.ostrom.server.runners.domain.RunnerEnvironmentUseCase
 import run.ostrom.server.runners.domain.ResolveCloudActorUseCase
@@ -48,6 +49,8 @@ import run.ostrom.server.runners.domain.SetCloudSessionGitHubAccessUseCase
  * @property sessionAgents Reads a session's agent token as its session.
  * @property sendAgentMessage Writes to another session; null without the automations module's waits, whose route is
  *   then not served.
+ * @property startSession A session's request to start another (`runners.cloud.startrequests.v1`); null without the
+ *   automations module's waits or the devices' daemons, and a session's agent token then creates nothing (403).
  */
 data class CloudSessionsRoutesDependencies(
     val createCloudSession: CreateCloudSessionUseCase,
@@ -70,4 +73,5 @@ data class CloudSessionsRoutesDependencies(
     val listSessionDirectory: ListSessionDirectoryUseCase,
     val sessionAgents: SessionAgents,
     val sendAgentMessage: SendAgentMessageUseCase? = null,
+    val startSession: StartSessionUseCase? = null,
 )

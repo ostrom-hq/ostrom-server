@@ -87,8 +87,14 @@ class AdaptersTest {
         override suspend fun findByIdempotencyKey(orgId: Uuid, createdBy: String, key: String): Wait? = unused()
         override suspend fun get(orgId: Uuid, id: Uuid): Wait? = stored[id]?.takeIf { it.orgId == orgId }
         override suspend fun list(filter: WaitFilter, before: Uuid?, limit: Int): List<Wait> = unused()
-        override suspend fun resolve(orgId: Uuid, id: Uuid, answer: WaitAnswer, secrets: List<WaitSecret>): Wait? =
-            unused()
+        override suspend fun resolve(
+            orgId: Uuid,
+            id: Uuid,
+            answer: WaitAnswer,
+            secrets: List<WaitSecret>,
+            wake: Boolean,
+        ): Wait? = unused()
+        override suspend fun react(orgId: Uuid, id: Uuid, outcome: String): Wait? = unused()
         override suspend fun serveSecrets(
             orgId: Uuid,
             sessionId: String,

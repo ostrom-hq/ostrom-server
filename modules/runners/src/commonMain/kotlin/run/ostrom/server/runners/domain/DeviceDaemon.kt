@@ -3,6 +3,8 @@ package run.ostrom.server.runners.domain
 
 import run.ostrom.server.kernel.auth.DaemonFolder
 import run.ostrom.server.kernel.auth.DaemonListingRequest
+import run.ostrom.server.kernel.auth.DeviceDaemons
+import run.ostrom.server.kernel.auth.OwnedDevice
 import run.ostrom.server.kernel.errors.ErrorKind
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -240,4 +242,32 @@ object DeviceDaemonRules {
         "device_offline",
         "$device is offline: its Ostrom daemon is not connected. Start it on the device, or choose another one.",
     )
+
+    /**
+     * The device a session is started on through its daemon: the person's own, its daemon online (TeamCode's
+     * `targetFolder`, its first checks).
+     *
+     * @param daemons The daemons of members' devices.
+     * @param userId The device's person.
+     * @param target The device, as sent.
+     * @param now The time.
+     * @return The device.
+     * @throws RemoteSessionException `device_not_found` (404) or `device_offline` (409).
+     */
+    @Suppress("ThrowsCount") // One refusal for each check, in TeamCode's order.
+    suspend fun onlineDevice(daemons: DeviceDaemons, userId: Uuid, target: String, now: Instant): OwnedDevice {
+        val deviceId = Uuid.parseOrNull(target) ?: throw deviceNotFound()
+        val device = daemons.owned(userId, deviceId, now) ?: throw deviceNotFound()
+        if (device.daemon?.online != true) throw deviceOffline(device.name)
+        return device
+    }
+
+    /**
+     * @param device The device.
+     * @param folderId One of its folders, as sent.
+     * @return The folder.
+     * @throws RemoteSessionException `folder_not_published` (422) when the device does not offer it.
+     */
+    fun publishedFolder(device: OwnedDevice, folderId: String): DaemonFolder =
+        device.folders.find { it.id == folderId } ?: throw folderNotPublished(device.name)
 }

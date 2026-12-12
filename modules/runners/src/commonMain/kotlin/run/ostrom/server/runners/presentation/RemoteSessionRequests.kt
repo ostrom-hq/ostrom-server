@@ -2,6 +2,8 @@
 package run.ostrom.server.runners.presentation
 
 import run.ostrom.core.api.Idempotency
+import run.ostrom.server.kernel.auth.AuthenticatedPrincipal
+import run.ostrom.server.kernel.auth.PrincipalKind
 import run.ostrom.server.kernel.auth.requirePrincipal
 import run.ostrom.server.runners.domain.Caller
 import run.ostrom.server.runners.domain.CloudSessionNotFoundException
@@ -29,22 +31,16 @@ import kotlin.uuid.Uuid
 /** `POST /api/v1/cloud/sessions` and `POST /api/v1/cloud/sessions/{id}/host`, inside the member routes. */
 internal fun Route.creationRoutes(dependencies: CloudSessionsRoutesDependencies) = with(dependencies) {
     post<CloudSessionsApi> {
-        val caller = call.cloudActor(orgResolver, resolveActor)
         val principal = call.requirePrincipal()
-        val request = call.receive<CreateCloudSessionRequest>()
+        // A session's own agent token asks to start a session for its owner (runners.cloud.startrequests.v1).
+        val asked = if (principal.kind == PrincipalKind.AGENT) call.receive<CreateCloudSessionRequest>() else null
+        if (asked?.kind == SessionKind.REMOTE.wire) return@post call.startRequested(dependencies, principal, asked)
+        val caller = call.cloudActor(orgResolver, resolveActor)
+        val request = asked ?: call.receive<CreateCloudSessionRequest>()
         val key = call.request.header(Idempotency.KEY_HEADER)?.also {
             if (!Idempotency.isValid(it)) throw InvalidCloudSessionRequestException(MALFORMED_KEY)
         }
-        val created = when (request.kind ?: SessionKind.CLOUD.wire) {
-            SessionKind.CLOUD.wire -> createCloud(caller, request, key)
-            SessionKind.REMOTE.wire -> {
-                val keyed = key?.let { it to requestDigest(request, caller) }
-                createRemoteSession(caller, principal, request.toRemoteDraft(), keyed)
-            }
-            // The launch is the key of a local session: the Idempotency-Key is not read.
-            SessionKind.LOCAL.wire -> createLocalSession(caller, principal, request.toLocalDraft())
-            else -> throw invalidKind()
-        }
+        val created = create(caller, principal, request, key)
         if (created.replayed) call.response.header(Idempotency.REPLAYED_HEADER, "true")
         val status = if (created.replayed) HttpStatusCode.Accepted else HttpStatusCode.Created
         call.respond(status, hosts.response(created.session))
@@ -56,6 +52,23 @@ internal fun Route.creationRoutes(dependencies: CloudSessionsRoutesDependencies)
         val host = hostRemoteSession(caller, principal, id)
         call.respond(CloudHostResponse(host.orgId.toString(), host.epoch, hosts.response(host.session)))
     }
+}
+
+/** A session of the kind the request names. */
+private suspend fun CloudSessionsRoutesDependencies.create(
+    caller: Caller,
+    principal: AuthenticatedPrincipal,
+    request: CreateCloudSessionRequest,
+    key: String?,
+): KeyedCreation = when (request.kind ?: SessionKind.CLOUD.wire) {
+    SessionKind.CLOUD.wire -> createCloud(caller, request, key)
+    SessionKind.REMOTE.wire -> {
+        val keyed = key?.let { it to requestDigest(request, caller) }
+        createRemoteSession(caller, principal, request.toRemoteDraft(), keyed)
+    }
+    // The launch is the key of a local session: the Idempotency-Key is not read.
+    SessionKind.LOCAL.wire -> createLocalSession(caller, principal, request.toLocalDraft())
+    else -> throw invalidKind()
 }
 
 private fun invalidKind(): RemoteSessionException =
@@ -86,7 +99,7 @@ private suspend fun CloudSessionsRoutesDependencies.createCloud(
  *
  * @throws RemoteSessionException `invalid_session` or `invalid_mode` (400) otherwise.
  */
-private fun CreateCloudSessionRequest.toRemoteDraft(): RemoteSessionDraft {
+internal fun CreateCloudSessionRequest.toRemoteDraft(): RemoteSessionDraft {
     if (listOf(repo, ref, environment, profileId, image, launchId).any { it != null }) {
         throw RemoteSessionRules.invalid(
             "invalid_session",

@@ -17,7 +17,7 @@ internal val WAIT_COLUMNS = AutomationsWaits.let { w ->
     listOf(
         w.id, w.orgId, w.kind, w.status, w.sessionId, w.runId, w.assignee, w.createdBy, w.question, w.answerAction,
         w.answerValues, w.answeredBy, w.answeredAt, w.createdAt, w.resolvedAt, w.idempotencyKey, w.resolver, w.dueAt,
-        w.timeoutAt, w.eventSource, w.resumeMessage, w.eventSecretHash,
+        w.timeoutAt, w.eventSource, w.resumeMessage, w.eventSecretHash, w.outcome,
     )
 }
 
@@ -54,6 +54,7 @@ internal fun ResultRow.toWait(): Wait {
                 secretHash = this[w.eventSecretHash],
             )
         },
+        outcome = this[w.outcome],
     )
 }
 
