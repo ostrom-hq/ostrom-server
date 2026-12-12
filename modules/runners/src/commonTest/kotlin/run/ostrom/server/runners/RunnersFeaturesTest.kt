@@ -41,6 +41,7 @@ import kotlinx.serialization.json.JsonElement
 import org.koin.dsl.koinApplication
 import run.ostrom.server.automations.domain.AgentReplyWaits
 import run.ostrom.server.automations.domain.ReplyWaitRequest
+import run.ostrom.server.automations.domain.StartRequestWaits
 import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -166,6 +167,33 @@ class RunnersFeaturesTest {
         val unserved = RunnersModule.features(koin(AgentMessageWiring(null)))
         assertFalse("runners.cloud.agentmessages.v1" in unserved)
         assertFalse("sessions.mcp.v1" in unserved, "No messages, no sessions' tools")
+    }
+
+    @Test
+    fun startRequestsAreListedOnceTheOwnersWaitsTheirDevicesAndTheMembersAreKnown() = runTest {
+        val config = RunnersConfig.from(MapConfigSource(emptyMap())).copy(driver = RunnersConfig.DriverKind.DOCKER)
+        val waits = module { single<StartRequestWaits> { StartRequestWaits { error("Not opened") } } }
+        val daemons = module { single<DeviceDaemons> { FakeDeviceDaemons() } }
+        val members = module {
+            single<MemberDirectory> {
+                object : MemberDirectory {
+                    override suspend fun isActiveMember(orgId: Uuid, memberId: String): Boolean = true
+                }
+            }
+        }
+        suspend fun features(vararg extra: org.koin.core.module.Module, announced: Boolean = true): Set<String> {
+            val base = module {
+                single { config }
+                single { ConversationAnnouncement(announced) }
+            }
+            return RunnersModule.features(koinApplication { modules(listOf(base) + extra) }.koin)
+        }
+        val key = "runners.cloud.startrequests.v1"
+        assertTrue(key in features(waits, daemons, members))
+        assertFalse(key in features(waits, daemons, members, announced = false), "Remote sessions are not announced")
+        assertFalse(key in features(daemons, members), "No waits to ask the owner with")
+        assertFalse(key in features(waits, members), "No daemon to start it")
+        assertFalse(key in features(waits, daemons), "No member to start it for")
     }
 
     @Test

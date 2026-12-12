@@ -47,6 +47,7 @@ data class DueWait(val orgId: Uuid, val id: Uuid, val resolver: WaitResolver)
 data class WaitEventTarget(val orgId: Uuid, val secretHash: String)
 
 /** Where waits are stored. */
+@Suppress("TooManyFunctions") // The waits' one table: each query a use case sends, from the ask to the wake.
 interface WaitsRepository {
     /**
      * Stores a new wait, unless [maxOpen] waits of the same scope (its session, or its asker's waits without a
@@ -73,10 +74,27 @@ interface WaitsRepository {
      * replaced.
      *
      * @param secrets The values of the answer's secret fields; the answer holds `provided` for them.
+     * @param wake Whether the answer wakes its session now; false for one the server reacts to first ([react]).
      * @return The resolved wait, or null when it is not open any more (another answer won).
      * @throws SecretsUnavailableException When [secrets] is not empty and the server has no key to seal with.
      */
-    suspend fun resolve(orgId: Uuid, id: Uuid, answer: WaitAnswer, secrets: List<WaitSecret> = emptyList()): Wait?
+    suspend fun resolve(
+        orgId: Uuid,
+        id: Uuid,
+        answer: WaitAnswer,
+        secrets: List<WaitSecret> = emptyList(),
+        wake: Boolean = true,
+    ): Wait?
+
+    /**
+     * Keeps what the server did with an answer ([WaitAnswerReaction]) and lets the answer wake its session, once.
+     *
+     * @param orgId The organization.
+     * @param id The wait, resolved.
+     * @param outcome The line the wake message ends with, empty for none.
+     * @return The wait, or null when its outcome was already kept (a concurrent retry of the answer).
+     */
+    suspend fun react(orgId: Uuid, id: Uuid, outcome: String): Wait?
 
     /**
      * The unexpired secrets kept for a session while [ownerId] ran it, in one transaction: a one-time secret is

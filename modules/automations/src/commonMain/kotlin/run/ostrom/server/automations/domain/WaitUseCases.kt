@@ -217,7 +217,8 @@ class AskWaitUseCaseImpl(
         else -> sessions.memberNamed(caller.orgId, reference) ?: throw InvalidAssigneeException()
     }
 
-    private companion object {
+    /** The limits of a question, shared with the waits of start requests ([StartRequestWaitsImpl]). */
+    internal companion object {
         const val MAX_REFERENCE = 64
         const val HUMAN_REQUEST = "human_request"
         const val MAX_OPEN = 20
@@ -377,12 +378,15 @@ interface AnswerWaitUseCase {
  * @param events Told of the answer or the cancellation.
  * @param clock The time.
  * @param audit The organization's audit log: that a secret was provided is written to it, never its value.
+ * @param reaction What the server does with the answers of the waits it made, before their session is woken; none
+ *   without the module that binds it.
  */
 class AnswerWaitUseCaseImpl(
     private val repository: WaitsRepository,
     private val events: WaitEvents,
     private val clock: Clock,
     private val audit: OrgAuditTrail = DiscardingOrgAuditTrail(),
+    private val reaction: WaitAnswerReaction? = null,
 ) : AnswerWaitUseCase {
     override suspend fun answer(
         caller: WaitCaller,
@@ -398,7 +402,25 @@ class AnswerWaitUseCaseImpl(
         }
         val open = wait.status == WaitStatus.OPEN
         val resolved = if (open) record(caller, wait, action, values) else null
-        return resolved ?: replayed(if (open) visibleWait(repository, caller, id) else wait, caller, action, values)
+        if (resolved != null) return resolved
+        val replayed = replayed(if (open) visibleWait(repository, caller, id) else wait, caller, action, values)
+        // The server stopped before it reacted to this answer: the same answer sent again reacts now.
+        val pending = reactionTo(replayed)?.takeIf { replayed.outcome == null }
+        return if (pending == null) replayed else react(pending, replayed)
+    }
+
+    /** The reaction to this wait's answer, if the server reacts to it. */
+    private fun reactionTo(wait: Wait): WaitAnswerReaction? = reaction?.takeIf { it.reacts(wait) }
+
+    /**
+     * Runs the reaction to an answer, keeps its line and wakes the session with both. A concurrent retry of the same
+     * answer that kept its line first wins: this one returns the wait as it was answered.
+     */
+    private suspend fun react(reaction: WaitAnswerReaction, wait: Wait): Wait {
+        val outcome = reaction.answered(wait).orEmpty()
+        val reacted = repository.react(wait.orgId, wait.id, outcome) ?: return wait
+        events.resolved(reacted)
+        return reacted
     }
 
     /** Checks and stores an answer; null when another answer won meanwhile. */
@@ -414,10 +436,11 @@ class AnswerWaitUseCaseImpl(
         // the values apart.
         val split = WaitSecrets.split(wait.question.fields, values, answeredAt)
         val answer = WaitAnswer(action, split.values, caller.memberId, answeredAt)
-        return repository.resolve(caller.orgId, wait.id, answer, split.secrets)?.also {
-            events.resolved(it)
-            if (split.secrets.isNotEmpty()) recordSecrets(caller, it, split.secrets)
-        }
+        val reacting = reactionTo(wait)
+        val resolved = repository.resolve(caller.orgId, wait.id, answer, split.secrets, wake = reacting == null)
+            ?: return null
+        if (split.secrets.isNotEmpty()) recordSecrets(caller, resolved, split.secrets)
+        return if (reacting == null) resolved.also { events.resolved(it) } else react(reacting, resolved)
     }
 
     /** Only the fact is audited, by field id: never a value. */

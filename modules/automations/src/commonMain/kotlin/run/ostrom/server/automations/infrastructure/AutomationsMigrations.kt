@@ -332,4 +332,12 @@ val AutomationsMigrations: List<SchemaMigration> = listOf(
             CREATE INDEX automations_waits_org_status ON automations_waits (org_id, status, created_at DESC, id DESC);
         """.trimIndent(),
     ),
+    // What the server did once a person answered a wait it reacts to (a session's request to start another,
+    // `WaitAnswerReaction`): the line the wake message ends with; empty when it did nothing. Such an answer wakes its
+    // session only once this is written.
+    SchemaMigration(
+        version = 11,
+        name = "wait_outcomes",
+        sql = "ALTER TABLE automations_waits ADD COLUMN outcome TEXT;",
+    ),
 )

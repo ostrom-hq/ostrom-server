@@ -291,6 +291,25 @@ class WaitsPostgresTest {
     }
 
     @Test
+    fun anAnswerTheServerReactsToIsHandedOverOnceItsLineIsKept() = serverTest(listOf(AutomationsModule)) { server ->
+        val repository = server.koin.get<WaitsRepository>()
+        val asked = wait(session = "s-1")
+        val elsewhere = wait(session = "s-1", org = ORG_B)
+        for (wait in listOf(asked, elsewhere)) repository.createWithinLimit(wait, 5)
+        val answer = WaitAnswer("approve", emptyMap(), ALICE.toString(), t0 + 1.minutes)
+        assertEquals(null, repository.react(ORG_A, asked.id, "too early"), "Open: nothing to react to")
+
+        repository.resolve(ORG_A, asked.id, answer, wake = false)
+        assertEquals(emptyList(), repository.takeAnswered(ORG_A, listOf("s-1"), 10), "Not before its line")
+        assertEquals(null, repository.react(ORG_B, asked.id, "crossed"), "Another organization's")
+        assertEquals("started", repository.react(ORG_A, asked.id, "started")?.outcome)
+        assertEquals(null, repository.react(ORG_A, asked.id, "again"), "Kept once")
+        val taken = repository.takeAnswered(ORG_A, listOf("s-1"), 10).single()
+        assertEquals("started", taken.outcome)
+        assertEquals(null, repository.get(ORG_B, elsewhere.id)?.outcome)
+    }
+
+    @Test
     fun anAnswerNotHandedOverIsPendingForItsSessionSinceItsResolution() =
         serverTest(listOf(AutomationsModule)) { server ->
             val repository = server.koin.get<WaitsRepository>()

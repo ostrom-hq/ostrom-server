@@ -23,6 +23,7 @@ import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.booleanLiteral
 import org.jetbrains.exposed.v1.core.compoundAnd
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
@@ -135,7 +136,13 @@ internal class WaitsRepositoryImpl(
     override suspend fun list(filter: WaitFilter, before: Uuid?, limit: Int): List<Wait> =
         database.inOrg(filter.orgId) { waitsPage(filter, before, limit).map { it.toWait() } }
 
-    override suspend fun resolve(orgId: Uuid, id: Uuid, answer: WaitAnswer, secrets: List<WaitSecret>): Wait? {
+    override suspend fun resolve(
+        orgId: Uuid,
+        id: Uuid,
+        answer: WaitAnswer,
+        secrets: List<WaitSecret>,
+        wake: Boolean,
+    ): Wait? {
         if (secrets.isNotEmpty() && cipher == null) throw SecretsUnavailableException()
         val sealed = if (cipher == null || secrets.isEmpty()) emptyList() else seal(cipher, orgId, id, secrets)
         return database.inOrg(orgId) {
@@ -150,12 +157,25 @@ internal class WaitsRepositoryImpl(
                 it[w.answeredBy] = answer.author
                 it[w.answeredAt] = answer.answeredAt
                 it[w.resolvedAt] = answer.answeredAt
-                it[w.wakePending] = w.sessionId.isNotNull()
+                it[w.wakePending] = w.sessionId.isNotNull() and booleanLiteral(wake)
             }.map { it.toWait() }
             events.publishIn(this, orgId, resolved.map { it.event(OrgEventType.WAIT_RESOLVED, answer.action) })
             // Kept with the answer, so that an answer is never stored without the secret it says was provided.
             resolved.firstOrNull()?.also { wait -> keep(wait, sealed, answer.answeredAt) }
         }
+    }
+
+    override suspend fun react(orgId: Uuid, id: Uuid, outcome: String): Wait? = database.inOrg(orgId) {
+        val w = AutomationsWaits
+        w.updateReturning(
+            WAIT_COLUMNS,
+            where = {
+                (w.id eq id) and (w.orgId eq orgId) and (w.status eq WaitStatus.RESOLVED.wire) and w.outcome.isNull()
+            },
+        ) {
+            it[w.outcome] = outcome
+            it[w.wakePending] = w.sessionId.isNotNull()
+        }.map { it.toWait() }.firstOrNull()
     }
 
     /**

@@ -4,6 +4,7 @@ package run.ostrom.server.runners.presentation
 import io.ktor.http.HttpStatusCode
 import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.ReferenceOr
+import io.ktor.openapi.Responses
 import io.ktor.openapi.jsonSchema
 import run.ostrom.server.kernel.http.docs.ApiCatalog
 import run.ostrom.server.kernel.http.docs.badRequest
@@ -126,7 +127,8 @@ private fun ApiCatalog.cloudSessionCreation() {
             "`idempotency_conflict`; concurrent requests with one key create one session and the others replay. A " +
             "malformed key is 400 `invalid_request`. The key is optional. A cloud session a member creates counts " +
             "toward the retained cap of its owner (the instance's `maxRetainedSessionsPerMember`, 0 for none): the " +
-            "sessions they keep, neither terminated nor failed, paused ones included. $WAITING_CAPACITY $ORG_RESOLUTION"
+            "sessions they keep, neither terminated nor failed, paused ones included. $WAITING_CAPACITY $STARTS " +
+            ORG_RESOLUTION
         parameters {
             onBehalfHeader()
             organizationHeader()
@@ -137,33 +139,67 @@ private fun ApiCatalog.cloudSessionCreation() {
             )
         }
         body<CreateCloudSessionRequest>("The agent, and what it starts with.")
-        responses {
-            ok<CloudSessionResponse>("The session, created.", HttpStatusCode.Created)
-            ok<CloudSessionResponse>(
-                "The session this `Idempotency-Key` created, as it is now, with `Idempotency-Replayed: true`.",
-                HttpStatusCode.Accepted,
-            )
-            badRequest("A malformed `Idempotency-Key`, an unknown `kind`, or fields that do not fit the kind " +
-                "(`invalid_request`, `invalid_kind`, `invalid_session`, `invalid_mode`, `invalid_launch`).")
-            error(HttpStatusCode.PaymentRequired, "The plan runs as many cloud sessions as it allows, or its " +
-                "cloud hours of the period are used up (`payment_required`).")
-            error(HttpStatusCode.Forbidden, "A cloud profile not assigned to the owner (`profile_unassigned`), an " +
-                "image the profile does not allow (`image_not_allowed`), or cloud sessions closed to the " +
-                "organization (`forbidden`).")
-            notFound("No cloud profile has the `profileId` (`cloud_profile_not_found`), no running launch of the " +
-                "caller's has the `launchId` (`launch_not_found`), or the caller is no member of an organization " +
-                "the request can act in (`not_found`).")
-            conflict("The profile's cluster is gone or its namespace is no longer allowed (`cluster_unavailable`, " +
-                "`namespace_not_allowed`), or the owner already keeps the instance's `maxRetainedSessionsPerMember` " +
-                "cloud sessions, paused ones included (`cloud_session_limit`).")
-            error(HttpStatusCode.UnprocessableEntity, "The `Idempotency-Key` was used with another request " +
-                "(`idempotency_conflict`), no profile was named while the owner may use several or none " +
-                "(`profile_required`), a remote session without a device (`remote_requires_device`), or a session " +
-                "created for another member with an environment that needs GitHub, which its owner has not " +
-                "allowed yet (`github_owner_consent`).")
-        }
+        responses { creationResponses() }
     }
 }
+
+/** The answers of a creation. */
+private fun Responses.Builder.creationResponses() {
+    ok<CloudSessionResponse>("The session, created.", HttpStatusCode.Created)
+    HttpStatusCode.Accepted {
+        description = "The session this `Idempotency-Key` created, as it is now, with " +
+            "`Idempotency-Replayed: true` (`CloudSessionResponse`); or, for a session's request to start " +
+            "another, the owner's wait (`CloudSessionApproval`), `Idempotency-Replayed: true` when an " +
+            "earlier request with the key opened it."
+        schema = JsonSchema(
+            anyOf = listOf(
+                ReferenceOr.Value(jsonSchema<CloudSessionResponse>()),
+                ReferenceOr.Value(jsonSchema<CloudSessionApproval>()),
+            ),
+        )
+    }
+    badRequest("A malformed `Idempotency-Key`, an unknown `kind`, or fields that do not fit the kind " +
+        "(`invalid_request`, `invalid_kind`, `invalid_session`, `invalid_mode`, `invalid_launch`); for a " +
+        "session's request, no `Idempotency-Key` (`idempotency_key_required`), no device or folder to " +
+        "start on (`invalid_device`, `invalid_folder`), no prompt or a longer one (`invalid_message`), or " +
+        "an unknown permission mode (`invalid_permission_mode`).")
+    error(HttpStatusCode.PaymentRequired, "The plan runs as many cloud sessions as it allows, or its " +
+        "cloud hours of the period are used up (`payment_required`).")
+    error(HttpStatusCode.Forbidden, "A cloud profile not assigned to the owner (`profile_unassigned`), an " +
+        "image the profile does not allow (`image_not_allowed`), or cloud sessions closed to the " +
+        "organization (`forbidden`); for a session's request, an agent token without `sessions:session`, " +
+        "whose launch ended, that runs in no session, or a server that does not let sessions start sessions " +
+        "(`credential_scope`), or a permission mode above the asking session's " +
+        "(`permission_mode_above_parent`).")
+    notFound("No cloud profile has the `profileId` (`cloud_profile_not_found`), no running launch of the " +
+        "caller's has the `launchId` (`launch_not_found`), the caller is no member of an organization " +
+        "the request can act in (`not_found`), or, for a session's request, the device is not one of its " +
+        "owner's (`device_not_found`).")
+    conflict("The profile's cluster is gone or its namespace is no longer allowed (`cluster_unavailable`, " +
+        "`namespace_not_allowed`), the owner already keeps the instance's `maxRetainedSessionsPerMember` " +
+        "cloud sessions, paused ones included (`cloud_session_limit`), or, for a session's request, the " +
+        "asking session has ended (`session_not_running`), the device is offline (`device_offline`), or " +
+        "the asking session holds as many open waits as it may (`conflict`).")
+    error(HttpStatusCode.UnprocessableEntity, "The `Idempotency-Key` was used with another request " +
+        "(`idempotency_conflict`), no profile was named while the owner may use several or none " +
+        "(`profile_required`), a remote session without a device (`remote_requires_device`), or a session " +
+        "created for another member with an environment that needs GitHub, which its owner has not " +
+        "allowed yet (`github_owner_consent`); for a session's request, its owner is no longer an active " +
+        "member (`invalid_effective_member`) or the folder is not published (`folder_not_published`).")
+}
+
+/** A session's request to start another, in the creation's description. */
+private const val STARTS = "With `runners.cloud.startrequests.v1`, a session's own agent token (scope " +
+    "`sessions:session`) sends `kind: remote` to start a session for its owner in a published folder of one of " +
+    "their devices (TeamCode's start requests): the device, folder and model default to the asking session's (the " +
+    "folder only on the same device), the permission mode to the asking session's, which it never exceeds (`bypass` " +
+    "for a cloud session, a remote session's own mode, `ask` for a local one); `prompt` is required, at most " +
+    "18 000 characters, and the `Idempotency-Key` too; no `Ostrom-On-Behalf-Of`, `directoryName` or " +
+    "`resumeSessionId`. When the owner approves the asking session's tool uses in advance (its permission bypass), " +
+    "the session is created at once (`201`); otherwise the owner is asked through a wait of the asking session " +
+    "(`202`, `CloudSessionApproval`), whose answer creates it (approve, or approve and turn the asking session's " +
+    "bypass on) and wakes the asking session with a `result:` line saying what was started. The first message ends " +
+    "with lines naming the asking session. "
 
 private fun ApiCatalog.cloudSessionReading() {
     get("/api/v1/cloud/sessions/{id}") {

@@ -284,7 +284,21 @@ class InMemoryWaits : WaitsRepository {
         return ServedSecrets(live.entries.associate { it.key.second to it.value.secret.value }, oneTime)
     }
 
-    override suspend fun resolve(orgId: Uuid, id: Uuid, answer: WaitAnswer, secrets: List<WaitSecret>): Wait? {
+    override suspend fun react(orgId: Uuid, id: Uuid, outcome: String): Wait? =
+        waits[id]?.takeIf { it.orgId == orgId && it.status == WaitStatus.RESOLVED && it.outcome == null }
+            ?.copy(outcome = outcome)
+            ?.also { wait ->
+                waits[id] = wait
+                if (wait.sessionId != null) wakePending += wait.id
+            }
+
+    override suspend fun resolve(
+        orgId: Uuid,
+        id: Uuid,
+        answer: WaitAnswer,
+        secrets: List<WaitSecret>,
+        wake: Boolean,
+    ): Wait? {
         if (loseNextAnswer) {
             loseNextAnswer = false
             waits[id] = waits.getValue(id).copy(status = WaitStatus.CANCELLED, resolvedAt = answer.answeredAt)
@@ -293,7 +307,7 @@ class InMemoryWaits : WaitsRepository {
         return update(orgId, id) {
             it.copy(status = WaitStatus.RESOLVED, answer = answer, resolvedAt = answer.answeredAt)
         }?.also { wait ->
-            if (wait.sessionId != null) wakePending += wait.id
+            if (wait.sessionId != null && wake) wakePending += wait.id
             secrets.forEach { this.secrets[wait.sessionId.orEmpty() to it.envName] = KeptSecret(wait.createdBy, it) }
         }
     }

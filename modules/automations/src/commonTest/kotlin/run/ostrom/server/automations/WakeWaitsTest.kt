@@ -78,8 +78,16 @@ class WakeWaitsTest {
     @Test
     fun byDefaultAWakeWaitsOnTheCoroutineClockAndAWaitWithoutAnswerSaysOnlyItsId() = runTest {
         val open = asked()
-        val held = WakeWaitsUseCaseImpl(repository, testWaitSessions, Clock.System)
-        assertEquals(WaitWakeResult(true, emptyList()), held.wake(agent, 1))
+        // A clock that moves one millisecond each time it is read, so the default sleep runs once whatever the
+        // machine's speed: the deadline is read at 0 + 2, the first look at 1, the second at 2.
+        val ticking = object : Clock {
+            var reads = 0L
+
+            override fun now(): Instant = Instant.fromEpochMilliseconds(reads++)
+        }
+        val held = WakeWaitsUseCaseImpl(repository, testWaitSessions, ticking)
+        assertEquals(WaitWakeResult(true, emptyList()), held.wake(agent, 2))
+        assertEquals(3, ticking.reads, "The deadline, a look before the sleep and one after")
         // A wait handed over without an answer (cancelled meanwhile) names only itself.
         repository.wakePending += open.id
         val bare = held.wake(agent, 0).messages.single()

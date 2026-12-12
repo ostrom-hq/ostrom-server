@@ -381,13 +381,10 @@ class CreateRemoteSessionUseCaseImpl(
                 "invalid_folder",
                 "Send the folderId of one of the device's published folders.",
             )
-        val deviceId = Uuid.parseOrNull(target) ?: throw DeviceDaemonRules.deviceNotFound()
-        val device = daemons.owned(userId, deviceId, clock.now()) ?: throw DeviceDaemonRules.deviceNotFound()
-        if (device.daemon?.online != true) throw DeviceDaemonRules.deviceOffline(device.name)
+        val device = DeviceDaemonRules.onlineDevice(daemons, userId, target, clock.now())
         // Only a daemon that lists conversations checks and forks one; an older one would start a new conversation.
         if (draft.resumeSessionId != null) DeviceDaemonUseCaseImpl.requireResume(device)
-        val folder = device.folders.find { it.id == folderId }
-            ?: throw DeviceDaemonRules.folderNotPublished(device.name)
+        val folder = DeviceDaemonRules.publishedFolder(device, folderId)
         if (draft.directoryName != null && draft.directoryName != folder.name) {
             throw RemoteSessionRules.invalid(
                 "invalid_directory_name",

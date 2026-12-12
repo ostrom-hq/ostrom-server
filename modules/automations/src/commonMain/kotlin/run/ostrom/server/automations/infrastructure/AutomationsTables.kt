@@ -36,6 +36,7 @@ internal object AutomationsWaits : Table("automations_waits") {
     val eventSource = text("event_source").nullable()
     val resumeMessage = text("resume_message").nullable()
     val eventSecretHash = text("event_secret_hash").nullable()
+    val outcome = text("outcome").nullable()
 
     override val primaryKey = PrimaryKey(id)
 }

@@ -180,6 +180,8 @@ data class WaitAnswer(
  * @property resolvedAt When it was answered or cancelled.
  * @property idempotencyKey The asker's key: asking again with it returns this wait.
  * @property timer For a wait that resolves by itself (kind `timed`), when and how; null for a person's.
+ * @property outcome For an answer the server reacts to ([WaitAnswerReaction]), the line saying what it did, empty when
+ *   it did nothing; null before it reacted, and for every other wait.
  */
 data class Wait(
     val id: Uuid,
@@ -196,6 +198,7 @@ data class Wait(
     val resolvedAt: Instant?,
     val idempotencyKey: String?,
     val timer: WaitTimer? = null,
+    val outcome: String? = null,
 ) {
     /** Who resolves it. */
     val resolver: WaitResolver get() = if (timer == null) WaitResolver.HUMAN else timer.resolver
