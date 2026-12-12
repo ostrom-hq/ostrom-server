@@ -93,24 +93,23 @@ class ListSessionDirectoryUseCaseImpl(
         val entries = page.map { row ->
             DirectoryEntry(row.id, row.name, row.ownerId, Uuid.parseOrNull(row.ownerId)?.let(names::get), row.createdAt)
         }
-        return DirectoryPage(entries, entries.lastOrNull()?.id?.takeIf { rows.size > size })
+        // More were read than the page holds, so the page is full and its last entry is the cursor.
+        return DirectoryPage(entries, if (rows.size > size) entries.last().id else null)
     }
 
     /** The member [reference] names: a member id as it is, a login through the organization's members. */
     private suspend fun ownerIdOf(caller: Caller, reference: String): String? {
         Uuid.parseOrNull(reference)?.let { return it.toString() }
-        if (!LOGIN.matches(reference)) {
+        if (!OWNER_LOGIN.matches(reference)) {
             throw RemoteSessionRules.invalid("invalid_query", "Name the owner by member id or login.")
         }
         val login = reference.lowercase()
         return logins.idsOf(caller.orgId, listOf(login))[login]?.toString()
     }
-
-    private companion object {
-        /** A login as the identity module makes them (letters, digits and dashes, up to 39), in any case. */
-        val LOGIN = Regex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
-    }
 }
+
+/** A login as the identity module makes them (letters, digits and dashes, up to 39), in any case. */
+private val OWNER_LOGIN = Regex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
 
 /** The statuses the directory lists: a session that still runs or is paused, never an ended one. */
 val DIRECTORY_STATES: List<SessionState> = listOf(

@@ -70,6 +70,9 @@ class SessionDirectoryTest {
         assertEquals(listOf(sessions[0].id), second.entries.map { it.id })
         assertNull(second.next)
         assertNull(directory(caller, null, null, 3).next, "Exactly a page: nothing follows")
+        val past = directory(caller, null, sessions[0].id, 2)
+        assertEquals(emptyList(), past.entries, "Nothing is older than the oldest")
+        assertNull(past.next)
     }
 
     @Test
@@ -124,6 +127,7 @@ class SessionDirectoryTest {
             mapOf(
                 "cloud" to AgentMember(OrgPrincipal(ORG_A, ALICE, OrgRole.ADMIN), "lch_cloud", cloud.toString()),
                 "local" to AgentMember(OrgPrincipal(ORG_A, ALICE, OrgRole.ADMIN), "lch_local"),
+                "garbled" to AgentMember(OrgPrincipal(ORG_A, ALICE, OrgRole.ADMIN), "lch_local", "not-a-session"),
                 "none" to AgentMember(OrgPrincipal(ORG_A, ALICE, OrgRole.MEMBER), "lch_none"),
             ),
         )
@@ -133,6 +137,7 @@ class SessionDirectoryTest {
         assertEquals(cloud, inCloud.sessionId)
         assertEquals(Caller(ORG_A, ALICE.toString(), false), inCloud.caller, "Never an administrator as an agent")
         assertEquals(local.id, resolver.resolve(agent("local")).sessionId)
+        assertEquals(local.id, resolver.resolve(agent("garbled")).sessionId, "A cloud id that is no id: its launch")
         assertFailsWith<SessionCredentialScopeException>("No session") { resolver.resolve(agent("none")) }
         assertFailsWith<SessionCredentialScopeException>("Launch ended") { resolver.resolve(agent("ended")) }
         val old = agent("cloud").copy(scopes = setOf("agent:session"))

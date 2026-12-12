@@ -121,6 +121,10 @@ class SessionDirectoryPostgresTest {
         }
         val own = server.client.get("/api/v1/cloud/sessions?scope=org&owner=${ALICE}&limit=1") { bearerAuth("bob") }
         assertEquals(1, own.body<CloudSessionDirectoryPage>().items.size)
+        val older = session(SessionState.PAUSED, ownerId = ALICE.toString(), createdAt = t0 - 1.seconds)
+        repository.createWithinCap(older, 10)
+        val first = server.client.get("/api/v1/cloud/sessions?scope=org&limit=1") { bearerAuth("bob") }
+        assertEquals(alices.id.toString(), first.body<CloudSessionDirectoryPage>().next, "A full page names the next")
         val other = server.client.get("/api/v1/cloud/sessions?scope=org") { bearerAuth("carol") }
         val items = other.body<CloudSessionDirectoryPage>().items
         assertEquals(listOf(carols.id.toString()), items.map { it.id }, "Its own organization's only")
@@ -145,6 +149,7 @@ class SessionDirectoryPostgresTest {
             }
             assertEquals(HttpStatusCode.BadRequest, get("scope=org&limit=0").status)
             assertEquals(HttpStatusCode.BadRequest, get("scope=org&before=${Uuid.random()}").status)
+            assertEquals(HttpStatusCode.BadRequest, get("scope=org&before=not-an-id").status)
             val old = get("scope=org", "old-agent")
             assertEquals(HttpStatusCode.Forbidden, old.status)
             assertTrue("credential_scope" in old.bodyAsText())
