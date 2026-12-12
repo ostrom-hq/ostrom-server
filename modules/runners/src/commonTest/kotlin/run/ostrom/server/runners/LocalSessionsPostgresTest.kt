@@ -82,8 +82,7 @@ class LocalSessionsPostgresTest {
 
     private val t0 = Instant.parse("2026-10-30T10:00:00Z")
 
-    private val draft =
-        CreateCloudSessionRequest(agent = "claude", kind = "local", launchId = LAUNCH, labels = mapOf("task" to "7"))
+    private val draft = CreateCloudSessionRequest(agent = "claude", kind = "local", launchId = LAUNCH)
 
     private suspend fun HttpClient.create(token: String, request: CreateCloudSessionRequest = draft) =
         post("/api/v1/cloud/sessions") {
@@ -112,6 +111,15 @@ class LocalSessionsPostgresTest {
     }
 
     @Test
+    fun aLocalSessionKeepsItsLabelsAsTeamCodes() = serverTest(listOf(RunnersModule), local) { server ->
+        val http = server.client
+        http.create("alice-laptop", draft.copy(labels = mapOf("Task" to "7")))
+            .assertRefused(HttpStatusCode.BadRequest, "invalid_label")
+        val id = http.create("alice-laptop", draft.copy(labels = mapOf("task" to "7"))).body<CloudSessionResponse>().id
+        assertEquals(mapOf("task" to "7"), http.read(id).labels)
+    }
+
+    @Test
     fun aLocalSessionLivesAndDiesWithItsLaunch() = serverTest(listOf(RunnersModule), local) { server ->
         val http = server.client
         // --- Only the member's own, running launch gets a session.
@@ -122,15 +130,12 @@ class LocalSessionsPostgresTest {
             .assertRefused(HttpStatusCode.BadRequest, "invalid_agent")
         http.create("alice-laptop", draft.copy(launchId = "run-1"))
             .assertRefused(HttpStatusCode.BadRequest, "invalid_launch")
-        http.create("alice-laptop", draft.copy(labels = mapOf("Task" to "7")))
-            .assertRefused(HttpStatusCode.BadRequest, "invalid_label")
 
         // --- Two requests for the same launch at once make one session; a second call returns the first one.
         val opened = coroutineScope { List(2) { async { http.create("alice-laptop") } }.awaitAll() }
         val ids = opened.map { it.body<CloudSessionResponse>().id }.distinct()
         assertEquals(1, ids.size)
         val id = ids.single()
-        assertEquals(mapOf("task" to "7"), http.read(id).labels, "A local session keeps its labels, as TeamCode's")
         assertEquals(
             setOf(HttpStatusCode.Created, HttpStatusCode.Accepted),
             (opened.map { it.status } + http.create("alice-desktop").status).toSet(),

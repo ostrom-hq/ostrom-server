@@ -21,6 +21,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 @Resource("/api/v1/cloud/sessions")
+@Suppress("LongParameterList") // The page and each query parameter of the list, as TeamCode's.
 class CloudSessionsApi(
     val before: String? = null,
     val limit: Int? = null,

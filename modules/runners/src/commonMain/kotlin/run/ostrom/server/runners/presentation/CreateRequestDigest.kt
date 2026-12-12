@@ -13,7 +13,8 @@ private val sha256 = CryptographyProvider.Default.get(SHA256).hasher()
  * decoded body with its labels sorted, then the member it is created for.
  */
 internal fun requestDigest(request: CreateCloudSessionRequest, caller: Caller): String {
-    val sorted = request.copy(labels = request.labels?.entries?.sortedBy { it.key }?.associate { it.key to it.value })
+    val labels = request.labels?.let { given -> given.entries.sortedBy { it.key }.associate { it.key to it.value } }
+    val sorted = request.copy(labels = labels)
     val canonical = Json.encodeToString(CreateCloudSessionRequest.serializer(), sorted) + "\n" + caller.memberId
     return sha256.hashBlocking(canonical.encodeToByteArray()).toHexString()
 }

@@ -520,7 +520,7 @@ internal fun sessionList(
     limit: Int,
     kinds: Set<SessionKind>,
     states: Set<SessionState>,
-    labels: Map<String, String> = emptyMap(),
+    labels: Map<String, String>,
 ): Query {
     val s = RunnersSessionsTable
     val l = RunnersSessionLabels
