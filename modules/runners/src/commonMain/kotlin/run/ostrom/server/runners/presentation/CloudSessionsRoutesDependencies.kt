@@ -11,6 +11,7 @@ import run.ostrom.server.runners.domain.HostRemoteSessionUseCase
 import run.ostrom.server.runners.domain.GetCloudSessionUseCase
 import run.ostrom.server.runners.domain.ListCloudSessionsUseCase
 import run.ostrom.server.runners.domain.ListSessionDirectoryUseCase
+import run.ostrom.server.runners.domain.SendAgentMessageUseCase
 import run.ostrom.server.runners.domain.SessionAgents
 import run.ostrom.server.runners.domain.RunnerEnvironmentUseCase
 import run.ostrom.server.runners.domain.ResolveCloudActorUseCase
@@ -45,6 +46,8 @@ import run.ostrom.server.runners.domain.SetCloudSessionGitHubAccessUseCase
  * @property createLocalSession Opens the local session of the caller's launch (kind `local`).
  * @property listSessionDirectory Reads the organization's directory (`?scope=org`).
  * @property sessionAgents Reads a session's agent token as its session.
+ * @property sendAgentMessage Writes to another session; null without the automations module's waits, whose route is
+ *   then not served.
  */
 data class CloudSessionsRoutesDependencies(
     val createCloudSession: CreateCloudSessionUseCase,
@@ -66,4 +69,5 @@ data class CloudSessionsRoutesDependencies(
     val createLocalSession: CreateLocalSessionUseCase,
     val listSessionDirectory: ListSessionDirectoryUseCase,
     val sessionAgents: SessionAgents,
+    val sendAgentMessage: SendAgentMessageUseCase? = null,
 )

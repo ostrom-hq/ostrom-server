@@ -305,12 +305,12 @@ class ReadWaitsUseCaseImpl(
         if (query.sessionId != null && !caller.agent) {
             sessions.owned(caller, query.sessionId) { WaitSessionNotFoundException() }
         }
-        // A wait for a time or an event waits for nobody: listed only when asked for.
+        // A wait for a time, an event or another session's reply waits for nobody: listed only when asked for.
         val resolver = when (query.resolver) {
             null -> WaitResolver.HUMAN
             ALL -> null
             else -> WaitResolver.entries.firstOrNull { it.wire == query.resolver }
-                ?: throw InvalidWaitException("resolver is human, time, event or all.")
+                ?: throw InvalidWaitException("resolver is human, time, event, session or all.")
         }
         val filter = scope(caller, query).copy(
             status = status,

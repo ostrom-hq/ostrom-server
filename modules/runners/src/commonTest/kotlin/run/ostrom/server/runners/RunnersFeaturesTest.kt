@@ -37,7 +37,10 @@ import run.ostrom.server.runners.infrastructure.runnerVariables
 import run.ostrom.server.secrets.domain.EnvironmentValues
 import run.ostrom.server.secrets.domain.ResolveEnvironmentUseCase
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 import org.koin.dsl.koinApplication
+import run.ostrom.server.automations.domain.AgentReplyWaits
+import run.ostrom.server.automations.domain.ReplyWaitRequest
 import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -140,6 +143,25 @@ class RunnersFeaturesTest {
         }
         assertFalse("runners.cloud.remote.daemon.v1" in RunnersModule.features(cipherless))
         assertFalse("runners.cloud.remote.resume.v1" in RunnersModule.features(cipherless))
+    }
+
+    @Test
+    fun messagesBetweenSessionsAreListedOnceTheAutomationsModuleKeepsTheSendersWaits() = runTest {
+        val config = RunnersConfig.from(MapConfigSource(emptyMap())).copy(driver = RunnersConfig.DriverKind.DOCKER)
+        val replies = object : AgentReplyWaits {
+            override suspend fun open(request: ReplyWaitRequest) = error("Not opened")
+
+            override suspend fun find(orgId: Uuid, id: Uuid) = null
+
+            override suspend fun reply(orgId: Uuid, id: Uuid, values: Map<String, JsonElement>, author: String) = null
+
+            override suspend fun cancel(orgId: Uuid, id: Uuid) = Unit
+        }
+        fun koin(wiring: AgentMessageWiring) = koinApplication {
+            modules(module { single { config } }, module { single { wiring } })
+        }.koin
+        assertTrue("runners.cloud.agentmessages.v1" in RunnersModule.features(koin(AgentMessageWiring(replies))))
+        assertFalse("runners.cloud.agentmessages.v1" in RunnersModule.features(koin(AgentMessageWiring(null))))
     }
 
     @Test

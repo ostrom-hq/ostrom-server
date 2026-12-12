@@ -72,6 +72,15 @@ class CloudSessionsApi(
         class GitHub(val parent: Id)
 
         /**
+         * `POST /api/v1/cloud/sessions/{id}/agent-messages` (`sendAgentMessage`, `runners.cloud.agentmessages.v1`).
+         *
+         * @property parent The session written to.
+         */
+        @Serializable
+        @Resource("agent-messages")
+        class AgentMessages(val parent: Id)
+
+        /**
          * `/api/v1/cloud/sessions/{id}/terminal` (the WebSocket itself is a plain route).
          *
          * @property parent The session.

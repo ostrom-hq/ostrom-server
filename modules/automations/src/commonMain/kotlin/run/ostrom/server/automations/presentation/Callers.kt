@@ -102,6 +102,7 @@ suspend fun WaitAgentResolver.agentWaitCallerOf(
         agent = true,
         session = agent.sessionId,
         segments = agent.segments,
+        principal = principal,
     )
 }
 

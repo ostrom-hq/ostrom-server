@@ -6,6 +6,8 @@ import run.ostrom.server.runners.domain.CloudConversationStore
 import run.ostrom.server.runners.domain.CloudEvent
 import run.ostrom.server.runners.domain.CloudEventPage
 import run.ostrom.server.runners.domain.CloudInput
+import run.ostrom.server.runners.domain.CloudInputKind
+import run.ostrom.server.runners.domain.CloudInputStatus
 import run.ostrom.server.runners.domain.CloudInputPage
 import run.ostrom.server.runners.domain.CloudSubagent
 import run.ostrom.server.runners.domain.InputOutcome
@@ -74,6 +76,14 @@ class FakeConversationStore(private val sessions: InMemoryCloudSessionsRepositor
     }
 
     override suspend fun pendingWakes(limit: Int): List<PendingWake> = wakes
+
+    override suspend fun takeQueuedMessages(orgId: Uuid, sessionId: Uuid, limit: Int, now: Instant): List<String> {
+        val queued = inputs.filter {
+            it.sessionId == sessionId && it.status == CloudInputStatus.QUEUED && it.kind == CloudInputKind.MESSAGE
+        }.take(limit)
+        queued.forEach { input -> inputs[inputs.indexOf(input)] = input.copy(status = CloudInputStatus.CONSUMED) }
+        return queued.map { it.text.orEmpty() }
+    }
 
     override suspend fun cancelEnded(limit: Int, now: Instant): Int = 0
 

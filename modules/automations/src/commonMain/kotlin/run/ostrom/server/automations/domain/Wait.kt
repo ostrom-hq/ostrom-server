@@ -215,6 +215,12 @@ enum class WaitResolver(val wire: String) {
 
     /** An outside caller of its event address (`event_received`), or else its timeout (`timed_out`). */
     EVENT("event"),
+
+    /**
+     * Another session (`runners.cloud.agentmessages.v1`): the sender of a message that expects a reply waits for it,
+     * resolved by the reply (`replied`) or else its timeout (`timed_out`). Only the messages between sessions open it.
+     */
+    SESSION("session"),
 }
 
 /**
@@ -237,8 +243,8 @@ data class WaitTimer(
     /** For a time, when it resolves. */
     val dueAt: Instant? get() = at.takeIf { resolver == WaitResolver.TIME }
 
-    /** For an event, when it resolves as timed out. */
-    val timeoutAt: Instant? get() = at.takeIf { resolver == WaitResolver.EVENT }
+    /** For an event or a reply from another session, when it resolves as timed out. */
+    val timeoutAt: Instant? get() = at.takeIf { resolver == WaitResolver.EVENT || resolver == WaitResolver.SESSION }
 }
 
 /**

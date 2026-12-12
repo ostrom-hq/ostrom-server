@@ -36,6 +36,7 @@ internal fun ApiCatalog.cloudSessionOperations() {
     cloudSessionResume()
     cloudSessionHosting()
     cloudSessionGitHubAccess()
+    agentMessageOperations()
 }
 
 private fun ApiCatalog.cloudSessionListing() {
