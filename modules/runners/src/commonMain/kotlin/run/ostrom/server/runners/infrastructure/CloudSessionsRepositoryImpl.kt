@@ -17,6 +17,7 @@ import run.ostrom.server.runners.domain.CloudSessionWritten
 import run.ostrom.server.runners.domain.CloudSessionsRepository
 import run.ostrom.server.runners.domain.CreateKey
 import run.ostrom.server.runners.domain.DesiredState
+import run.ostrom.server.runners.domain.DirectoryRow
 import run.ostrom.server.runners.domain.GitHubAccessMode
 import run.ostrom.server.runners.domain.KeyedCreateOutcome
 import run.ostrom.server.runners.domain.NoCloudSessionWritten
@@ -28,6 +29,7 @@ import run.ostrom.server.runners.domain.SessionRef
 import run.ostrom.server.runners.domain.SessionState
 import run.ostrom.server.runners.domain.StartOutcome
 import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.and
@@ -243,6 +245,20 @@ class CloudSessionsRepositoryImpl(
     // On the unique index of version 27, inside the organization.
     override suspend fun findLocal(orgId: Uuid, launchId: String): CloudSession? = database.inOrg(orgId) {
         sessionLocal(orgId, launchId).firstOrNull()?.let(::toSession)
+    }
+
+    // The directory: one bounded read per status, each in order from `runners_sessions_org_state` (or `_owner_state`
+    // with an owner, migration 30), merged here.
+    override suspend fun directory(
+        orgId: Uuid,
+        ownerId: String?,
+        before: Uuid?,
+        limit: Int,
+        states: List<SessionState>,
+    ): List<DirectoryRow> = database.inOrg(orgId) {
+        states.flatMap { state -> sessionDirectory(orgId, ownerId, before, limit, state).map(::toDirectoryRow) }
+            .sortedWith(compareByDescending<DirectoryRow> { it.createdAt }.thenByDescending { it.id.toString() })
+            .take(limit)
     }
 
     // Read every second by each waiting daemon: the partial index of version 25 holds only the waiting sessions.
@@ -479,6 +495,30 @@ internal fun sessionList(
     return s.select(s.columns).where { (s.orgId eq orgId) and (s.ownerId eq ownerId) and kind and state and cursor }
         .orderBy(s.createdAt to SortOrder.DESC, s.id to SortOrder.DESC)
         .limit(limit)
+}
+
+/** One status of the directory's page: the organization's (or one owner's) sessions in it, newest first. */
+internal fun sessionDirectory(orgId: Uuid, ownerId: String?, before: Uuid?, limit: Int, state: SessionState): Query {
+    val s = RunnersSessionsTable
+    val owner: Op<Boolean> = if (ownerId == null) Op.TRUE else s.ownerId eq ownerId
+    val cursor: Op<Boolean> = if (before == null) {
+        Op.TRUE
+    } else {
+        rowBefore(
+            listOf(s.createdAt, s.id),
+            s.select(s.createdAt, s.id).where { (s.id eq before) and (s.orgId eq orgId) },
+        )
+    }
+    return s.select(s.id, s.name, s.ownerId, s.createdAt)
+        .where { (s.orgId eq orgId) and owner and (s.state eq state.wire) and cursor }
+        .orderBy(s.createdAt to SortOrder.DESC, s.id to SortOrder.DESC)
+        .limit(limit)
+}
+
+/** A row of [sessionDirectory]. */
+private fun toDirectoryRow(row: ResultRow): DirectoryRow {
+    val s = RunnersSessionsTable
+    return DirectoryRow(row[s.id], row[s.name], row[s.ownerId], row[s.createdAt])
 }
 
 /** The member's sessions that hold an execution, newest first. */

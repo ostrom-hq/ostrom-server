@@ -10,6 +10,8 @@ import run.ostrom.server.runners.domain.CreateRemoteSessionUseCase
 import run.ostrom.server.runners.domain.HostRemoteSessionUseCase
 import run.ostrom.server.runners.domain.GetCloudSessionUseCase
 import run.ostrom.server.runners.domain.ListCloudSessionsUseCase
+import run.ostrom.server.runners.domain.ListSessionDirectoryUseCase
+import run.ostrom.server.runners.domain.SessionAgents
 import run.ostrom.server.runners.domain.RunnerEnvironmentUseCase
 import run.ostrom.server.runners.domain.ResolveCloudActorUseCase
 import run.ostrom.server.runners.domain.ResolveCloudActorUseCaseImpl
@@ -41,6 +43,8 @@ import run.ostrom.server.runners.domain.SetCloudSessionGitHubAccessUseCase
  *   whose route is then not served (404: the agent runs with its own provider configuration).
  * @property resolveActor The member a write acts for (`Ostrom-On-Behalf-Of`); the header is ignored by default.
  * @property createLocalSession Opens the local session of the caller's launch (kind `local`).
+ * @property listSessionDirectory Reads the organization's directory (`?scope=org`).
+ * @property sessionAgents Reads a session's agent token as its session.
  */
 data class CloudSessionsRoutesDependencies(
     val createCloudSession: CreateCloudSessionUseCase,
@@ -60,4 +64,6 @@ data class CloudSessionsRoutesDependencies(
     val runnerInference: RunnerInferenceUseCase? = null,
     val resolveActor: ResolveCloudActorUseCase = ResolveCloudActorUseCaseImpl(null),
     val createLocalSession: CreateLocalSessionUseCase,
+    val listSessionDirectory: ListSessionDirectoryUseCase,
+    val sessionAgents: SessionAgents,
 )

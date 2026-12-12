@@ -13,6 +13,8 @@ import kotlinx.serialization.Serializable
  * @property kind The kinds listed, repeatable (`cloud`, `remote`); cloud sessions only when absent.
  * @property owner The owner (`runners.cloud.sessions.owner.v1`): the caller's member id, at most once.
  * @property status The statuses listed, repeatable (TeamCode's `state`); every status when absent.
+ * @property scope `own` (the caller's sessions, as without it) or `org` (`runners.cloud.directory.v1`: the
+ *   organization's directory), at most once.
  */
 @Serializable
 @Resource("/api/v1/cloud/sessions")
@@ -22,6 +24,7 @@ class CloudSessionsApi(
     val kind: List<String> = emptyList(),
     val owner: List<String> = emptyList(),
     val status: List<String> = emptyList(),
+    val scope: List<String> = emptyList(),
 ) {
     /**
      * `GET`/`DELETE /api/v1/cloud/sessions/{id}`.

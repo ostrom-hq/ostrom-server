@@ -11,6 +11,7 @@ import run.ostrom.server.runners.domain.CloudSessionsRepository
 import run.ostrom.server.runners.domain.CreateKey
 import run.ostrom.server.runners.domain.KeyedCreateOutcome
 import run.ostrom.server.runners.domain.DesiredState
+import run.ostrom.server.runners.domain.DirectoryRow
 import run.ostrom.server.runners.domain.GitHubAccessMode
 import run.ostrom.server.runners.domain.ExecutionSpec
 import run.ostrom.server.runners.domain.ExecutionStatus
@@ -366,6 +367,24 @@ class InMemoryCloudSessionsRepository : CloudSessionsRepository {
 
     override suspend fun findLocal(orgId: Uuid, launchId: String): CloudSession? =
         sessions.values.firstOrNull { it.orgId == orgId && it.launchId == launchId }
+
+    override suspend fun directory(
+        orgId: Uuid,
+        ownerId: String?,
+        before: Uuid?,
+        limit: Int,
+        states: List<SessionState>,
+    ): List<DirectoryRow> {
+        val cursor = before?.let { id -> sessions[id]?.takeIf { it.orgId == orgId } }
+        if (before != null && cursor == null) return emptyList()
+        val order = compareByDescending<CloudSession> { it.createdAt }.thenByDescending { it.id.toString() }
+        return sessions.values
+            .filter { it.orgId == orgId && (ownerId == null || it.ownerId == ownerId) && it.state in states }
+            .filter { cursor == null || order.compare(it, cursor) > 0 }
+            .sortedWith(order)
+            .take(limit)
+            .map { DirectoryRow(it.id, it.name, it.ownerId, it.createdAt) }
+    }
 
     override suspend fun daemonOrders(orgId: Uuid, deviceId: Uuid, limit: Int): List<CloudSession> = sessions.values
         .filter {
