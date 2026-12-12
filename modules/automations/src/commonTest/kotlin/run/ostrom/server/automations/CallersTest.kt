@@ -94,6 +94,7 @@ class CallersTest {
             agent = true,
             session = LAUNCH_SESSION,
             segments = listOf(LAUNCH_SESSION),
+            principal = agent,
         )
         assertEquals(expected, FakeWaitAgents.agentWaitCallerOf(agent, LAUNCH_SESSION, WAITS_ASK))
         assertEquals(expected, FakeWaitAgents.agentWaitCallerOf(agent, LAUNCH_SESSION, WAITS_READ))

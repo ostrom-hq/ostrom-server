@@ -669,6 +669,8 @@ internal val ISOLATION_REGISTRY: Map<String, Case> = mapOf(
     "POST /api/v1/cloud/sessions/{id}/host" to target("id" to CLOUD_SESSION),
     "PUT /api/v1/cloud/sessions/{id}/github" to target("id" to CLOUD_SESSION, body = """{"access": "shared"}"""),
     "POST /api/v1/cloud/sessions/{id}/terminal/ticket" to target("id" to CLOUD_SESSION),
+    "POST /api/v1/cloud/sessions/{id}/agent-messages" to
+        target("id" to CLOUD_SESSION, body = """{"text": "Isolation intruder"}"""),
     "GET /api/v1/cloud/sessions/{id}/terminal" to Case.Exempt(WEBSOCKET),
     // Transfers of a cloud session's ownership: the caller's own, in the organization they act for.
     "POST /api/v1/cloud/sessions/{id}/transfer" to

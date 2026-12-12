@@ -133,9 +133,10 @@ class SendAgentMessageUseCaseImpl(
         val timeout = validated(request)
         val target = Uuid.parseOrNull(targetId) ?: throw notFound()
         val replyTo = request.replyTo?.let { Uuid.parseOrNull(it) ?: throw notFound() }
+        // The session written to first: another organization's is not found, whatever the request says.
+        val recipient = recipient(orgId, target)
         val sender = sender(author, request.fromSessionId)
         refuseIf(sender.id == target) { invalid("invalid_target", "A session does not write to itself.") }
-        val recipient = recipient(orgId, target)
         val question = replyTo?.let { question(orgId, it, recipient, sender) }
         limiter.check(sender.id)
         val from = AgentMessageSender(loginOf(orgId, author.caller.memberId), sender.id.toString(), sender.name)

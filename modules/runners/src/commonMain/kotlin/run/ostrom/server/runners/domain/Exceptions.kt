@@ -13,6 +13,10 @@ class CloudSessionNotFoundException : OstromException(ErrorKind.NOT_FOUND, "Clou
 class RunnerPreparationNotServedException :
     OstromException(ErrorKind.NOT_FOUND, "This server prepares no cloud session.")
 
+/** Messages between sessions without the automations module, which keeps the senders' waits: the route's 404. */
+class AgentMessagesNotServedException :
+    OstromException(ErrorKind.NOT_FOUND, "This server relays no messages between sessions.")
+
 /**
  * The request is malformed.
  *

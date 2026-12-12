@@ -150,6 +150,16 @@ class AgentMessagesPostgresTest {
     }
 
     @Test
+    fun withoutTheAutomationsModuleNoMessageIsRelayed() = serverTest(listOf(RunnersModule), testIdentities) { server ->
+        val refused = server.client.post("/api/v1/cloud/sessions/${Uuid.random()}/agent-messages") {
+            bearerAuth("alice")
+            contentType(ContentType.Application.Json)
+            setBody(SendAgentMessageRequest("hi"))
+        }
+        assertEquals(HttpStatusCode.NotFound, refused.status)
+    }
+
+    @Test
     fun aLocalSessionsQueuedMessagesAreTakenOnceOldestFirstInsideTheirOrganization() =
         serverTest(listOf(RunnersModule)) { server ->
             val repository = server.koin.get<CloudSessionsRepository>()
